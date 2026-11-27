@@ -1,14 +1,16 @@
-# Đặc Tả Kỹ Thuật & Cẩm Nang Sử Dụng Pitroytech WebHarness SDK v3.1 (`SPEC_AND_GUIDE.md`)
+# Đặc Tả Kỹ Thuật & Cẩm Nang Sử Dụng Pitroytech WebHarness SDK v3.2 (`SPEC_AND_GUIDE.md`)
 
 > **Thư mục độc lập**: `web-harness/` — Xem bảng tra cứu nhanh tại [INDEX.md](INDEX.md), bản đồ hàm tại [FEATURE_MAP_WEB_HARNESS.md](FEATURE_MAP_WEB_HARNESS.md), kho tri thức DOM 2026 tại [site-knowledge.json](site-knowledge.json) và kho kinh nghiệm thực chiến tại [reports/](reports).
 
 ---
 
-## 1. Kiến Trúc Tổng Thể (3 Lớp — Phiên Bản `v3.1`)
+## 1. Kiến Trúc Tổng Thể (3 Lớp — Phiên Bản `v3.2`)
 
-1. **Lớp Host & Kênh Dev Ngầm Đa Tác Tử (`web_harness.rs`)**:
-   - Lắng nghe tại `127.0.0.1:<port>`, ghi cấu hình phiên vào `web-harness.json` (`sdkVersion: "3.1.0"`).
-   - **Stealth Headless Dev (`visible: false`) + Chống Ngủ Đông WebView2 (`wv.show()`)**: Cửa sổ cha đặt ngoài màn hình tại `(-16000, -16000)` kèm `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, đồng thời mọi WebView2 con tạo bằng `window.add_child` luôn gọi `.show()` (`ICoreWebView2Controller::IsVisible = TRUE`) để Chromium không bao giờ bóp băng thông timer, `requestAnimationFrame`, `DataTransfer` paste hay `MutationObserver`.
+1. **Lớp Host, Cầu Nối CDP Phần Cứng & Thanh Navigator Studio (`web_harness.rs`)**:
+   - Lắng nghe tại `127.0.0.1:<port>`, ghi cấu hình phiên vào `web-harness.json` (`sdkVersion: "3.2.0"`).
+   - **Stealth Headless Dev (`visible: false`) + Mở Khóa Autoplay & Chống Ngủ Đông (`wv.show()`)**: Cửa sổ cha đặt ngoài màn hình tại `(-16000, -16000)` kèm `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`; mọi WebView2 con bật sẵn `--autoplay-policy=no-user-gesture-required` và `.show()` (`ICoreWebView2Controller::IsVisible = TRUE`) để Chromium không bao giờ chặn phát âm thanh/EME hay bóp băng thông timer, `requestAnimationFrame`, `MutationObserver`.
+   - **Thanh Điều Hướng Studio Thu Gọn (`wh-nav` / `GET /ui/nav` / `POST /nav`)**: Khi mở ở chế độ hiển thị (`--visible true`), tự gắn thanh Navigator `40px` trên đỉnh (`← Lùi`, `→ Tiến`, `↻ Tải lại`, `⌂ Home`, chuyển Tab, ô URL, `Ẩn thanh`, `Ẩn nền`). Nhấn `Ẩn thanh` (hoặc `--navbar false`) sẽ thu thanh về `0px` để giao diện hiển thị 100% đúng kích thước App thực tế.
+   - **Cầu Nối Native WebView2 CDP (`POST /cdp`) & Tương Tác Phần Cứng `isTrusted=true` (`POST /act`)**: Gọi trực tiếp `ICoreWebView2::CallDevToolsProtocolMethod` bất đồng bộ (không khóa luồng giao diện) với allowlist an toàn (`Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`, `Input.insertText`, `Page.captureScreenshot` chụp cả Canvas/WebGL, `DOM.getDocument` `pierce: true` xuyên closed Shadow DOM, `Accessibility.getFullAXTree`) kèm chốt chặn `CAPTCHA_GATE_BLOCKED` & `PLAN_LOCK_GUARD`.
    - **Cô lập Namespace Đa Agent (`--ns <worker>` / `WEB_HARNESS_NS` / `PMS_HARNESS_NS`) & `open --ensure`**:
      - Mỗi Worker gắn `--ns <tên>` riêng (VD: `--ns scout_sub`, `--ns opus`); lệnh `close --all` (hoặc `client.closeAll()`) chỉ đóng các tab thuộc đúng namespace đó, tuyệt đối không làm sập tab của Worker khác đang chạy song song.
      - `open <url> --ensure` là **idempotent**: nếu tab đã mở sẵn trên cùng origin/URL, trả về ngay lập tức trong `<5ms` mà không tải lại trang.

@@ -1,6 +1,6 @@
-# Pitroytech WebHarness SDK `v3.1.0`
+# Pitroytech WebHarness SDK `v3.2.0`
 
-> **Bộ công cụ giải phẫu DOM thực tế, quét cuộn ảo hóa (`TALVT`), bắt Clipboard ngầm và kiểm thử Tampermonkey Userscript miễn nhiễm CSP trên Microsoft Edge WebView2 (Tauri v2) — thiết kế chuyên biệt cho hệ thống Đa Tác Tử AI (Multi-Agent) & Kỹ sư Web.**
+> **Bộ công cụ giải phẫu DOM thực tế, cầu nối CDP phần cứng (`isTrusted=true`), cây tham chiếu `@e1..@eN` siêu tiết kiệm token, quét cuộn ảo hóa (`TALVT` / `OverlayScrollbars`), thanh Navigator Studio thu gọn và kiểm thử Tampermonkey Userscript miễn nhiễm CSP trên Microsoft Edge WebView2 (Tauri v2).**
 >
 > *Zero-dependency Node.js Client SDK & PowerShell-proof CLI + Drop-in Tauri v2 Rust Host (`pitroytech-web-harness-host`).*
 
@@ -8,10 +8,14 @@
 
 ## 1. WebHarness Giải Quyết Đúng Những Bài Toán Gì? (100% Đã Kiểm Chứng Thực Chiến)
 
-Khác với JSDOM (không có layout thật) hoặc trình duyệt điều khiển lộ liễu qua WebDriver/CDP (dễ vướng CSP `unsafe-eval`, `TrustedTypes`, làm phiền màn hình người dùng hoặc xung đột tab khi chạy nhiều AI Agent song song), **Pitroytech WebHarness `v3.1.0`** vận hành theo kiến trúc 3 lớp:
+Khác với JSDOM (không có layout thật) hoặc trình duyệt điều khiển lộ liễu qua WebDriver/CDP truyền thống (tốn hàng chục nghìn token HTML thô, dễ vướng CSP `unsafe-eval`, `TrustedTypes`, bị chặn Autoplay âm thanh hoặc xung đột tab khi chạy nhiều AI Agent song song), **Pitroytech WebHarness `v3.2.0`** vận hành theo kiến trúc 3 lớp:
 
-1. **Stealth Off-Screen Real Chromium Layout (`(-16000, -16000)` + `wv.show()` Unthrottled):**
-   - Cửa sổ host đặt ngoài màn hình kèm `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` (không hiện cửa sổ, không chiếm Taskbar, không cướp tiêu điểm chuột/phím), đồng thời giữ mọi WebView2 con ở trạng thái `IsVisible = TRUE` để Chromium tính toán chính xác 100% bố cục thật (`getBoundingClientRect()`, Container Queries `cqw`, `content-visibility`, `elementFromPoint()`, `requestAnimationFrame`, `MutationObserver`).
+1. **Stealth Off-Screen Real Chromium Layout + Mở Khóa Autoplay & Thanh Navigator Studio Thu Gọn:**
+   - Cửa sổ host đặt ngoài màn hình `(-16000, -16000)` kèm `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` và `.show()` (`IsVisible = TRUE`) + `--autoplay-policy=no-user-gesture-required` để WebView2 tính toán 100% bố cục thật và phát âm thanh/EME mượt mà không cần thao tác tay.
+   - Khi mở ở chế độ hiển thị thử nghiệm (`--visible true`), tự gắn **Thanh Điều Hướng Studio (`40px`)** trên đỉnh (`← Lùi`, `→ Tiến`, `↻ Tải lại`, `⌂ Home`, chuyển Tab, ô URL, `Ẩn thanh` về `0px` như khi ra App, `Ẩn nền`).
+2. **Cầu Nối Native WebView2 CDP (`POST /cdp`) & Tương Tác Phần Cứng `isTrusted=true` (`a11y` + `act`):**
+   - Lấy cảm hứng từ thế hệ trình duyệt cho Agent 2026 (`agent-browser` `@ref`), lệnh `a11y` xuất danh sách phần tử tương tác `@e1..@eN` giảm **~90% token** so với HTML thô.
+   - Lệnh `act click|type|key|wheel @eN` gọi trực tiếp `ICoreWebView2::CallDevToolsProtocolMethod` (`Input.dispatchMouseEvent`, `Input.insertText`, `Input.dispatchKeyEvent`) mang cờ **`isTrusted = true`** của phần cứng, chụp được ảnh Canvas/WebGL qua `screenshot` (`Page.captureScreenshot`), xuyên qua closed Shadow DOM (`DOM.getDocument({ pierce: true })`), đồng thời tích hợp sẵn tường chặn an toàn **`CAPTCHA_GATE_BLOCKED`** & **`PLAN_LOCK_GUARD`**.
 2. **Thực Thi Bất Đồng Bộ Miễn Nhiễm CSP & `TrustedTypes`:**
    - Biên dịch hàm thực thi trực tiếp ở tầng C++ `ICoreWebView2::ExecuteScript` thay vì `new Function` / `eval` trong trang — chạy mượt 100% trên cả các trang khóa chặt `unsafe-eval` và `require-trusted-types-for 'script'` (như YouTube, GitHub, Google Workspace).
    - Toàn bộ hàm hook DOM/Network/Clipboard đều ngụy trang chữ ký `[native code]` qua `WeakMap` (`maskAsNative`).

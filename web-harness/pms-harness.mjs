@@ -144,7 +144,15 @@ async function main() {
       const visible = toBool(flags.visible, true);
       const width = flags.width ? Number(flags.width) : undefined;
       const height = flags.height ? Number(flags.height) : undefined;
-      emitJson(await client.setWindow({ visible, width, height, tabId, ns }), flags);
+      const navBar = flags.navbar !== undefined ? toBool(flags.navbar, true) : undefined;
+      emitJson(await client.setWindow({ visible, width, height, navBar, tabId, ns }), flags);
+      break;
+    }
+    case 'nav': {
+      const action = args[0] || (typeof flags.action === 'string' ? flags.action : 'status');
+      const targetUrl = args[1] || (typeof flags.go === 'string' ? flags.go : undefined);
+      const navBar = flags.navbar !== undefined ? toBool(flags.navbar, true) : undefined;
+      emitJson(await client.nav(String(action), { ns, tabId, url: targetUrl, navBar }), flags);
       break;
     }
     case 'viewport':
@@ -163,7 +171,7 @@ async function main() {
       const url = args[0] || flags.url;
       if (!url) {
         throw new Error(
-          'Usage: open <url> [--tab <id>] [--ns <agent>] [--ensure] [--auto-wait] [--viewport WxH] [--profile auto|isolated|burner:<name>] [--stealth-passive]',
+          'Usage: open <url> [--tab <id>] [--ns <agent>] [--ensure] [--auto-wait] [--viewport WxH] [--navbar true|false] [--profile auto|isolated|burner:<name>] [--stealth-passive]',
         );
       }
       const res = await client.open(String(url), {
@@ -174,6 +182,7 @@ async function main() {
         width: flags.width ? Number(flags.width) : undefined,
         height: flags.height ? Number(flags.height) : undefined,
         visible: flags.visible !== undefined ? toBool(flags.visible, false) : undefined,
+        navBar: flags.navbar !== undefined ? toBool(flags.navbar, true) : undefined,
         profile: typeof flags.profile === 'string' ? flags.profile : 'auto',
         ackAntiBot: Boolean(flags['ack-antibot']),
         stealthPassive: Boolean(flags['stealth-passive']),
@@ -183,6 +192,85 @@ async function main() {
         waitSelector: typeof flags['wait-selector'] === 'string' ? flags['wait-selector'] : undefined,
       });
       emitJson(res, flags);
+      break;
+    }
+    case 'a11y':
+    case 'refs': {
+      const res = await client.a11ySnapshot({
+        ...commonTabOpts,
+        rootSelector: typeof flags.root === 'string' ? flags.root : undefined,
+        viewportOnly: Boolean(flags['viewport-only']),
+        limit: flags.limit ? Number(flags.limit) : 140,
+        filter: typeof flags.filter === 'string' ? flags.filter : args[0] || undefined,
+      });
+      if (flags.text && res.snapshot?.treeText !== undefined) {
+        process.stdout.write(res.snapshot.treeText + '\n');
+      } else {
+        emitJson(res, flags);
+      }
+      break;
+    }
+    case 'act': {
+      const action = args[0] || (typeof flags.action === 'string' ? flags.action : 'click');
+      const target = args[1] || (typeof flags.target === 'string' ? flags.target : undefined);
+      const res = await client.act(String(action), {
+        ...commonTabOpts,
+        target,
+        matchText: typeof flags.match === 'string' ? flags.match : undefined,
+        text: typeof flags.text === 'string' ? flags.text : args[2] || undefined,
+        key: typeof flags.key === 'string' ? flags.key : target,
+        clear: Boolean(flags.clear),
+        submit: Boolean(flags.submit),
+        deltaX: flags.dx ? Number(flags.dx) : 0,
+        deltaY: flags.dy ? Number(flags.dy) : 0,
+        x: flags.x !== undefined ? Number(flags.x) : undefined,
+        y: flags.y !== undefined ? Number(flags.y) : undefined,
+        settleMs: flags.settle ? Number(flags.settle) : 120,
+      });
+      emitJson(res, flags);
+      break;
+    }
+    case 'screenshot': {
+      const outFile = args[0] || (typeof flags.out === 'string' ? flags.out : undefined);
+      const res = await client.screenshot({
+        ...commonTabOpts,
+        format: flags.format === 'jpeg' ? 'jpeg' : 'png',
+        quality: flags.quality ? Number(flags.quality) : 85,
+        outFile,
+      });
+      emitJson(res, outFile ? {} : flags);
+      break;
+    }
+    case 'cdp': {
+      const method = args[0] || (typeof flags.method === 'string' ? flags.method : '');
+      if (!method) {
+        throw new Error('Usage: cdp <Method.name> [--params \'{"pierce":true}\'] [--tab <id>] [--ns <agent>]');
+      }
+      const params =
+        typeof flags.params === 'string' && flags.params.trim()
+          ? JSON.parse(flags.params)
+          : {};
+      emitJson(await client.cdp(String(method), params, commonTabOpts), flags);
+      break;
+    }
+    case 'spa-nav': {
+      const targetPath = args[0] || (typeof flags.path === 'string' ? flags.path : '');
+      if (!targetPath) {
+        throw new Error('Usage: spa-nav <pathOrUrl> [--stale "<sel>"] [--wait "<sel>"] [--tab <id>]');
+      }
+      emitJson(
+        await client.spaNavigate(String(targetPath), {
+          ...commonTabOpts,
+          staleSelector: typeof flags.stale === 'string' ? flags.stale : undefined,
+          waitSelector: typeof flags.wait === 'string' ? flags.wait : undefined,
+          timeoutMs: flags.timeout ? Number(flags.timeout) : 8000,
+        }),
+        flags,
+      );
+      break;
+    }
+    case 'media': {
+      emitJson(await client.mediaState(commonTabOpts), flags);
       break;
     }
     case 'blueprint': {
@@ -411,7 +499,7 @@ async function main() {
     default: {
       process.stdout.write(`Pitroytech WebHarness CLI v${SDK_VERSION} — Quick Reference (see web-harness/INDEX.md):
   Global flags on ALL commands:
-    --ns <agent>          Isolate tabs per worker (or set PMS_HARNESS_NS)
+    --ns <agent>          Isolate tabs per worker (or set WEB_HARNESS_NS)
     --out <file.json>     Save clean UTF-8 JSON directly to disk & print compact summary
     --pick "a,b.c"        Project specific JSON fields (prevents context overflow)
     --url <fallbackUrl>   Auto-reopen tab seamlessly if daemon restarted
@@ -421,12 +509,21 @@ async function main() {
     knowledge [<domain>]                               Instant offline lookup of verified 2026 selectors & traps
     tabs [--ns <agent>]                                List open Harness tabs & AIO tabs
     discover <domain>                                  Find signed-in thread URLs from AIO history
-    open <url> [--tab id] [--ensure] [--auto-wait]     Open or reuse tab (<5ms when --ensure!)
-               [--viewport WxH] [--profile auto|isolated|burner:X] [--stealth-passive]
+    open <url> [--tab id] [--ensure] [--auto-wait]     Open or reuse tab (<5ms when --ensure; autoplay unlocked!)
+               [--viewport WxH] [--navbar true|false] [--profile auto|isolated|burner:X] [--stealth-passive]
     viewport <WxH> [--tab id]                          Resize WebView dynamically (e.g. 1920x1080, 768x900)
-    window --visible true|false                        Show Studio window or hide off-screen
+    window --visible true|false [--navbar true|false]  Show Studio window (with top Navigator) or hide off-screen
+    nav <back|forward|reload|home|go|hide-nav|show-nav|hide-window> [<url>]
+                                                       Navigate history or toggle the top Studio Navigator bar
+    a11y [<filter>] [--viewport-only] [--text]         Agent-friendly @e1..@eN interactive semantic snapshot (~90% less tokens)
+    act <click|dblclick|hover|type|key|wheel> [<@eN|sel>] [--text "..."] [--key Enter] [--clear] [--submit]
+                                                       Hardware-trusted CDP input (isTrusted=true; blocks CAPTCHA/Plan-Lock!)
+    screenshot [<out.png>] [--format png|jpeg]         Capture off-screen Canvas / WebGL / page via native CDP
+    cdp <Method.name> [--params '{"pierce":true}']     Safe WebView2 CDP call (DOM.getDocument pierce, AXTree, etc.)
+    spa-nav <pathOrUrl> [--stale "<sel>"]              Anti-stale SPA pushState navigation (waits for fresh DOM rows)
+    media                                              Inspect <audio>/<video>, Widevine EME & MediaSession state
     blueprint [--tab id]                               Full DOM X-Ray: scroll containers, data-* census, APIs
-    sweep [--item "<sel>"] [--scroller auto]           Auto-scroll virtualized lists (TALVT) & dedupe items
+    sweep [--item "<sel>"] [--scroller auto]           Auto-scroll virtualized lists (TALVT / OverlayScrollbars) & dedupe
     query "<sel>" [--react] [--html] [--shadow]        Inspect elements, styles, shadowedStyleProp & React Fiber
     eval "<expr-or-iife>" [--file f.js] [--body]       CSP-immune async JS (syntax-checked, zero IIFE null trap!)
     eval-file <file.js> [--body]                       Run async JS probe file

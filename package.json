@@ -1,7 +1,7 @@
 {
   "name": "@pitroytech/web-harness",
-  "version": "3.1.0",
-  "description": "Multi-agent stealth WebView2 DOM X-Ray, virtualized scroll sweeper, SingleFile fixture exporter, and CSP-immune Tampermonkey userscript sandbox for AI coding agents & Tauri v2 apps.",
+  "version": "3.2.0",
+  "description": "Multi-agent stealth WebView2 DOM X-Ray, native CDP hardware-trusted input (isTrusted=true), @ref semantic snapshots, virtualized scroll sweeper, collapsible Studio Navigator, and CSP-immune Tampermonkey sandbox.",
   "type": "module",
   "license": "MIT",
   "author": "PitroyTech",

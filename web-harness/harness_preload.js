@@ -918,6 +918,9 @@
     let cur = el ? el.parentElement : null;
     let depth = 0;
     while (cur && cur !== document.body && depth < 25) {
+      if (cur.hasAttribute && cur.hasAttribute('data-overlayscrollbars-viewport') && cur.scrollHeight > cur.clientHeight + 4) {
+        return cur;
+      }
       const cs = window.getComputedStyle(cur);
       if (/(auto|scroll|overlay)/.test(cs.overflowY) && cur.scrollHeight > cur.clientHeight + 8) {
         return cur;
@@ -938,6 +941,21 @@
       const explicit = origDocQS.call(document, scrollerSelector);
       if (explicit) return explicit;
     }
+    const osViewports = origDocQSA.call(document, '[data-overlayscrollbars-viewport]');
+    let bestOs = null;
+    let bestOsScore = 0;
+    for (let i = 0; i < osViewports.length; i++) {
+      const vp = osViewports[i];
+      if (vp.scrollHeight > vp.clientHeight + 16 && vp.clientWidth >= 200) {
+        const sc = vp.scrollHeight * vp.clientWidth;
+        if (sc > bestOsScore) {
+          bestOs = vp;
+          bestOsScore = sc;
+        }
+      }
+    }
+    if (bestOs) return bestOs;
+
     let best = document.scrollingElement || document.documentElement;
     let bestScore =
       best && best.scrollHeight > best.clientHeight + 16 ? best.scrollHeight * best.clientWidth : 0;
@@ -2240,7 +2258,7 @@
     };
 
     const GM = {
-      info: { script: header, version: '3.1-pms-harness' },
+      info: { script: header, version: '3.2-pms-harness' },
       getValue: async (k, d) => GM_getValue(k, d),
       setValue: async (k, v) => GM_setValue(k, v),
       deleteValue: async (k) => GM_deleteValue(k),
@@ -2518,18 +2536,497 @@
     }
   }
 
+  // ─── 15. Agent-Browser Semantic `@ref` Snapshot, SPA Anti-Stale Nav & Media Telemetry (v3.2) ───
+  const refRegistry = new Map();
+
+  function collectInteractiveNodesDeep(root, acc = [], depth = 0) {
+    if (!root || depth > 8 || acc.length > 600) return acc;
+    const INTERACTIVE_SEL = [
+      'a[href]',
+      'button',
+      'input:not([type="hidden"])',
+      'textarea',
+      'select',
+      'summary',
+      '[role="button"]',
+      '[role="link"]',
+      '[role="tab"]',
+      '[role="menuitem"]',
+      '[role="option"]',
+      '[role="checkbox"]',
+      '[role="radio"]',
+      '[role="switch"]',
+      '[role="slider"]',
+      '[role="textbox"]',
+      '[role="searchbox"]',
+      '[role="combobox"]',
+      '[contenteditable="true"]',
+    ].join(', ');
+    try {
+      const qsFn = root === document ? origDocQSA : origElQSA;
+      const list = qsFn.call(root, INTERACTIVE_SEL);
+      for (let i = 0; i < list.length && acc.length < 600; i++) {
+        acc.push(list[i]);
+      }
+      const all = qsFn.call(root, '*');
+      for (let i = 0; i < all.length && acc.length < 600; i++) {
+        if (all[i].shadowRoot) {
+          collectInteractiveNodesDeep(all[i].shadowRoot, acc, depth + 1);
+        }
+      }
+    } catch (_) {}
+    return acc;
+  }
+
+  function inferAccessibleRole(el) {
+    const explicit = (el.getAttribute('role') || '').trim().toLowerCase();
+    if (explicit) return explicit;
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'a') return 'link';
+    if (tag === 'button' || tag === 'summary') return 'button';
+    if (tag === 'textarea') return 'textbox';
+    if (tag === 'select') return 'combobox';
+    if (tag === 'input') {
+      const tp = (el.getAttribute('type') || 'text').toLowerCase();
+      if (tp === 'checkbox') return 'checkbox';
+      if (tp === 'radio') return 'radio';
+      if (tp === 'range') return 'slider';
+      if (tp === 'search') return 'searchbox';
+      if (tp === 'button' || tp === 'submit' || tp === 'reset') return 'button';
+      return 'textbox';
+    }
+    if (el.getAttribute('contenteditable') === 'true') return 'textbox';
+    return tag;
+  }
+
+  function inferAccessibleLabel(el) {
+    const aria = (el.getAttribute('aria-label') || '').trim();
+    if (aria) return aria.slice(0, 110);
+    const labelledBy = (el.getAttribute('aria-labelledby') || '').trim();
+    if (labelledBy) {
+      const parts = labelledBy
+        .split(/\s+/)
+        .map((id) => {
+          const refEl = document.getElementById(id);
+          return refEl ? (refEl.textContent || '').trim() : '';
+        })
+        .filter(Boolean);
+      if (parts.length) return parts.join(' ').replace(/\s+/g, ' ').slice(0, 110);
+    }
+    const ph = (el.getAttribute('placeholder') || '').trim();
+    const title = (el.getAttribute('title') || '').trim();
+    const txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (txt) return txt.slice(0, 110);
+    if (ph) return ph.slice(0, 110);
+    if (title) return title.slice(0, 110);
+    const alt = (el.getAttribute('alt') || el.getAttribute('name') || '').trim();
+    return alt.slice(0, 110);
+  }
+
+  function isCaptchaOrBotChallengeNode(el) {
+    if (!el) return false;
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 8) {
+      const blob = [
+        cur.id || '',
+        typeof cur.className === 'string' ? cur.className : '',
+        cur.getAttribute('src') || '',
+        cur.getAttribute('title') || '',
+        cur.getAttribute('data-sitekey') || '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (/(recaptcha|hcaptcha|cf-turnstile|challenges\.cloudflare|arkoselabs|funcaptcha|altcha)/.test(blob)) {
+        return true;
+      }
+      cur = cur.parentElement;
+      depth++;
+    }
+    return false;
+  }
+
+  function isPlanLockedNode(el) {
+    if (!el) return false;
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 4) {
+      if (
+        cur.hasAttribute('data-cds-needs-page') ||
+        cur.getAttribute('aria-disabled') === 'true' ||
+        cur.hasAttribute('disabled') ||
+        cur.hasAttribute('data-disabled')
+      ) {
+        return true;
+      }
+      cur = cur.parentElement;
+      depth++;
+    }
+    return false;
+  }
+
+  function snapshotInteractive(opts = {}) {
+    const root =
+      (opts.rootSelector && origDocQS.call(document, opts.rootSelector)) || document.body || document.documentElement;
+    if (!root) return { error: 'No document root available' };
+
+    const viewportOnly = Boolean(opts.viewportOnly);
+    const limit = Math.max(10, Math.min(400, Number(opts.limit) || 140));
+    const filterText = opts.filter ? String(opts.filter).toLowerCase().trim() : '';
+
+    refRegistry.clear();
+    const rawCandidates = collectInteractiveNodesDeep(root, []);
+    const seen = new Set();
+    const collected = [];
+
+    for (let i = 0; i < rawCandidates.length; i++) {
+      const el = rawCandidates[i];
+      if (!el || seen.has(el)) continue;
+      seen.add(el);
+      const vis = checkVisibility(el);
+      if (!vis.visible) continue;
+      const r = el.getBoundingClientRect();
+      const inViewport =
+        r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+      if (viewportOnly && !inViewport) continue;
+
+      const role = inferAccessibleRole(el);
+      const label = inferAccessibleLabel(el);
+      const sel = canonicalSelector(el);
+      if (filterText) {
+        const hay = `${role} ${label} ${sel}`.toLowerCase();
+        if (!hay.includes(filterText)) continue;
+      }
+      collected.push({ el, r, role, label, sel, inViewport, occluded: vis.occluded });
+    }
+
+    collected.sort((a, b) => {
+      const dy = Math.round(a.r.top) - Math.round(b.r.top);
+      if (Math.abs(dy) > 8) return dy;
+      return Math.round(a.r.left) - Math.round(b.r.left);
+    });
+
+    const items = [];
+    const lines = [];
+    const capped = collected.slice(0, limit);
+    for (let i = 0; i < capped.length; i++) {
+      const c = capped[i];
+      const refKey = `e${i + 1}`;
+      const refTag = `@${refKey}`;
+      try {
+        origSetAttr.call(c.el, 'data-wh-ref', refKey);
+      } catch (_) {}
+      refRegistry.set(refKey, { ref: new WeakRef(c.el), selector: c.sel });
+
+      const disabled = isPlanLockedNode(c.el);
+      const captchaGate = isCaptchaOrBotChallengeNode(c.el);
+      const val =
+        typeof c.el.value === 'string' && c.el.value.length > 0 ? c.el.value.slice(0, 60) : undefined;
+      const checked =
+        c.el.getAttribute('aria-checked') ||
+        c.el.getAttribute('aria-pressed') ||
+        c.el.getAttribute('aria-selected') ||
+        (typeof c.el.checked === 'boolean' && c.el.tagName.toLowerCase() === 'input'
+          ? String(c.el.checked)
+          : undefined);
+      const rect = {
+        x: Math.round(c.r.left),
+        y: Math.round(c.r.top),
+        w: Math.round(c.r.width),
+        h: Math.round(c.r.height),
+      };
+      const item = {
+        ref: refTag,
+        role: c.role,
+        label: c.label,
+        selector: c.sel,
+        inViewport: c.inViewport,
+        rect,
+        ...(val !== undefined ? { value: val } : {}),
+        ...(checked !== undefined ? { state: checked } : {}),
+        ...(disabled ? { disabledOrLocked: true } : {}),
+        ...(captchaGate ? { captchaGate: true } : {}),
+      };
+      items.push(item);
+
+      const flags = [];
+      if (disabled) flags.push('LOCKED');
+      if (captchaGate) flags.push('CAPTCHA');
+      if (!c.inViewport) flags.push('offscreen');
+      if (checked === 'true') flags.push('active');
+      const flagSuffix = flags.length ? ` [${flags.join(',')}]` : '';
+      lines.push(
+        `${refTag} [${c.role}] "${c.label.replace(/"/g, "'")}" (${rect.x},${rect.y} ${rect.w}x${rect.h})${flagSuffix}`,
+      );
+    }
+
+    return {
+      pageUrl: location.href,
+      title: document.title,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      totalInteractive: collected.length,
+      returnedCount: items.length,
+      treeText: lines.join('\n'),
+      items,
+    };
+  }
+
+  async function resolveActionTarget(spec = {}) {
+    const rawTarget = String(spec.target || spec.ref || spec.selector || '').trim();
+    if (!rawTarget) {
+      return { ok: false, error: 'Missing action target (`@eN` ref or CSS selector)' };
+    }
+
+    let el = null;
+    let resolvedRef = null;
+    const refMatch = rawTarget.match(/^@?(e\d+)$/i);
+    if (refMatch) {
+      const key = refMatch[1].toLowerCase();
+      resolvedRef = `@${key}`;
+      const rec = refRegistry.get(key);
+      if (rec && rec.ref) {
+        el = rec.ref.deref() || null;
+      }
+      if (!el || !document.contains(el)) {
+        el = origDocQS.call(document, `[data-wh-ref="${CSS.escape(key)}"]`);
+      }
+    } else {
+      const textFilter = spec.matchText ? String(spec.matchText).toLowerCase().trim() : '';
+      const all = origDocQSA.call(document, rawTarget);
+      for (let i = 0; i < all.length; i++) {
+        const cand = all[i];
+        if (!checkVisibility(cand).visible) continue;
+        if (textFilter) {
+          const lbl = `${inferAccessibleLabel(cand)} ${cand.textContent || ''}`.toLowerCase();
+          if (!lbl.includes(textFilter)) continue;
+        }
+        el = cand;
+        break;
+      }
+      if (!el && all.length > 0) el = all[0];
+    }
+
+    if (!el || !document.contains(el)) {
+      return {
+        ok: false,
+        error: `Target "${rawTarget}" not found in live DOM. Run \`a11y\` first to refresh @eN refs.`,
+      };
+    }
+
+    if (isCaptchaOrBotChallengeNode(el)) {
+      return {
+        ok: false,
+        code: 'CAPTCHA_GATE_BLOCKED',
+        error:
+          'CAPTCHA_GATE_BLOCKED: Target belongs to a CAPTCHA / anti-bot challenge widget. Automated solving or clicking is strictly prohibited; open `--visible true` for the human user to verify.',
+      };
+    }
+
+    if (spec.guardPlanLock !== false && isPlanLockedNode(el)) {
+      return {
+        ok: false,
+        code: 'PLAN_LOCK_GUARD',
+        error: `PLAN_LOCK_GUARD: Refused to interact with disabled/plan-locked element "${canonicalSelector(el)}" to prevent billing/upgrade redirects.`,
+      };
+    }
+
+    let r = el.getBoundingClientRect();
+    const outOfView =
+      r.top < 4 || r.left < 4 || r.bottom > window.innerHeight - 4 || r.right > window.innerWidth - 4;
+    if (outOfView && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' });
+      await new Promise((res) => window.setTimeout(res, 45));
+      r = el.getBoundingClientRect();
+    }
+
+    if (spec.focus) {
+      try {
+        el.focus({ preventScroll: true });
+      } catch (_) {}
+    }
+    if (spec.clearValue && ('value' in el || el.getAttribute('contenteditable') === 'true')) {
+      try {
+        if ('value' in el) {
+          const proto =
+            el.tagName.toLowerCase() === 'textarea'
+              ? HTMLTextAreaElement.prototype
+              : HTMLInputElement.prototype;
+          const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+          if (desc && desc.set) desc.set.call(el, '');
+          else el.value = '';
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        } else {
+          el.textContent = '';
+          el.dispatchEvent(new InputEvent('input', { bubbles: true }));
+        }
+      } catch (_) {}
+    }
+
+    const cx = Math.max(1, Math.min(window.innerWidth - 1, Math.round(r.left + r.width / 2)));
+    const cy = Math.max(1, Math.min(window.innerHeight - 1, Math.round(r.top + r.height / 2)));
+    return {
+      ok: true,
+      ref: resolvedRef,
+      selector: canonicalSelector(el),
+      tag: el.tagName.toLowerCase(),
+      role: inferAccessibleRole(el),
+      label: inferAccessibleLabel(el),
+      x: cx,
+      y: cy,
+      rect: {
+        x: Math.round(r.left),
+        y: Math.round(r.top),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+      },
+    };
+  }
+
+  async function spaNavigate(opts = {}) {
+    const rawTarget = String(opts.url || opts.path || '').trim();
+    if (!rawTarget) return { ok: false, error: 'Missing `url` or `path` for spaNavigate' };
+
+    let targetPath = rawTarget;
+    if (/^https?:\/\//i.test(rawTarget)) {
+      const parsed = new URL(rawTarget, location.origin);
+      if (parsed.origin !== location.origin) {
+        location.href = parsed.href;
+        return { ok: true, crossOriginRedirect: true, url: parsed.href };
+      }
+      targetPath = parsed.pathname + parsed.search + parsed.hash;
+    } else if (!targetPath.startsWith('/')) {
+      targetPath = '/' + targetPath;
+    }
+
+    const staleSelector =
+      opts.staleSelector ||
+      '[data-testid="tracklist-row"], [data-virtualized-turn], [role="row"], article';
+    const waitSelector = opts.waitSelector || '';
+    const timeoutMs = Math.max(400, Math.min(25000, Number(opts.timeoutMs) || 8000));
+    const started = nowMs();
+
+    const curFull = location.pathname + location.search + location.hash;
+    let markedStale = 0;
+    if (curFull !== targetPath) {
+      try {
+        const oldNodes = origDocQSA.call(document, staleSelector);
+        for (let i = 0; i < oldNodes.length; i++) {
+          origSetAttr.call(oldNodes[i], 'data-wh-stale', '1');
+          markedStale++;
+        }
+      } catch (_) {}
+      window.history.pushState({}, '', targetPath);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+
+    const freshQuery = waitSelector
+      ? `${waitSelector}:not([data-wh-stale="1"])`
+      : staleSelector
+          .split(',')
+          .map((s) => `${s.trim()}:not([data-wh-stale="1"])`)
+          .join(', ');
+
+    let ready = false;
+    let freshCount = 0;
+    while (nowMs() - started < timeoutMs) {
+      try {
+        const fresh = origDocQSA.call(document, freshQuery);
+        if (fresh && fresh.length > 0) {
+          freshCount = fresh.length;
+          ready = true;
+          break;
+        }
+      } catch (_) {}
+      await new Promise((r) => window.setTimeout(r, 90));
+    }
+
+    return {
+      ok: true,
+      url: location.href,
+      targetPath,
+      markedStale,
+      ready,
+      freshCount,
+      elapsedMs: Math.round(nowMs() - started),
+    };
+  }
+
+  function readMediaState() {
+    const mediaEls = [];
+    const rawMedia = origDocQSA.call(document, 'audio, video');
+    for (let i = 0; i < rawMedia.length; i++) {
+      const m = rawMedia[i];
+      mediaEls.push({
+        tag: m.tagName.toLowerCase(),
+        paused: Boolean(m.paused),
+        ended: Boolean(m.ended),
+        muted: Boolean(m.muted),
+        volume: Number.isFinite(m.volume) ? Math.round(m.volume * 1000) / 1000 : 1,
+        currentTime: Number.isFinite(m.currentTime) ? Math.round(m.currentTime * 100) / 100 : 0,
+        duration: Number.isFinite(m.duration) ? Math.round(m.duration * 100) / 100 : 0,
+        playbackRate: m.playbackRate || 1,
+        readyState: m.readyState,
+        hasEmeMediaKeys: Boolean(m.mediaKeys),
+        srcPreview: String(m.currentSrc || m.src || '').slice(0, 140),
+      });
+    }
+
+    let mediaSession = null;
+    try {
+      if (navigator.mediaSession) {
+        const md = navigator.mediaSession.metadata;
+        mediaSession = {
+          playbackState: navigator.mediaSession.playbackState || 'none',
+          title: md ? md.title || '' : '',
+          artist: md ? md.artist || '' : '',
+          album: md ? md.album || '' : '',
+          artwork: md && Array.isArray(md.artwork) && md.artwork[0] ? md.artwork[0].src || '' : '',
+        };
+      }
+    } catch (_) {}
+
+    const readTxt = (sel) => {
+      const n = origDocQS.call(document, sel);
+      return n ? (n.textContent || '').trim() : '';
+    };
+    const domPlayer = {
+      title: readTxt(
+        '[data-testid="context-item-info-title"], [data-testid="now-playing-widget"] [dir="auto"], yt-formatted-string.title.ytmusic-player-bar',
+      ),
+      artist: readTxt(
+        '[data-testid="context-item-info-subtitles"], [data-testid="context-item-info-artist"], yt-formatted-string.byline.ytmusic-player-bar',
+      ),
+      positionText: readTxt('[data-testid="playback-position"], #left-controls .time-info'),
+      durationText: readTxt('[data-testid="playback-duration"]'),
+    };
+
+    return {
+      pageUrl: location.href,
+      title: document.title,
+      mediaElementCount: mediaEls.length,
+      anyElementPlaying: mediaEls.some((m) => !m.paused && !m.ended),
+      mediaElements: mediaEls,
+      mediaSession,
+      domPlayer,
+    };
+  }
+
   Object.defineProperty(window, '__PMS_HARNESS__', {
     configurable: true,
     enumerable: false,
     writable: false,
     value: {
-      version: '3.1.0',
+      version: '3.2.0',
       drainGmXhrQueue,
       progressGmXhr,
       resolveGmXhr,
       captureBlueprint,
       inspectSelector,
       snapshotLayoutTargets,
+      snapshotInteractive,
+      resolveActionTarget,
+      spaNavigate,
+      readMediaState,
       scrollToStable,
       sweepVirtualized,
       recordMutations,

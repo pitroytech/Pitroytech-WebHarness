@@ -1,8 +1,10 @@
 {
-  "version": "3.1.0",
+  "version": "3.2.0",
   "updatedAt": "2026-11-27",
   "globalRules": {
     "offscreenWebviewVisibility": "Child WebView2 instances inside an off-screen (-16000, -16000) host window MUST explicitly call .show() (ICoreWebView2Controller::IsVisible = TRUE); otherwise Chromium throttles requestAnimationFrame, timers, DataTransfer paste, and MutationObserver.",
+    "autoplayAndTrustedInputRule": "WebView2 child views are launched with --autoplay-policy=no-user-gesture-required so background audio/EME players never stall on gesture gates. When a target site rejects synthetic JS el.click() (isTrusted=false), use `a11y` + `act click @eN` (native CDP Input.dispatchMouseEvent with isTrusted=true).",
+    "spaAntiStaleDomRule": "Before triggering history.pushState + PopStateEvent('popstate') on React/OverlayScrollbars SPAs (such as open.spotify.com), stamp existing list rows with data-wh-stale='1' and poll for :not([data-wh-stale='1']) (or call `spa-nav`) so agents never click stale rows from the previous route.",
     "domQuotaScopeRule": "NEVER run rate-limit / quota regexes on full document.body.innerText. Always clone or filter out user/assistant chat turn containers first so conversation text mentioning 'usage limit' or 'rate limit' never triggers false-positive account lockouts; treat HTTP 200 internal usage APIs (< 100%) as authoritative over DOM heuristics.",
     "imageAttachmentMimeRule": "Web AI ProseMirror/Quill composers accept synthetic ClipboardEvent('paste') carrying DataTransfer File objects in PNG/JPEG/WebP, but reject raw image/bmp payloads — transcode screenshots to image/png before pasting.",
     "planLockRule": "NEVER click model/menu items carrying [data-cds-needs-page], [aria-disabled='true'], [data-disabled], lock icons, or 'Upgrade' text — doing so redirects the session to billing pages."
@@ -226,6 +228,38 @@
         "Custom element <yt-attributed-string>.style is a plain JS object shadowing HTMLElement.prototype.style (check shadowedStyleProp)",
         "Trusted Types CSP (require-trusted-types-for 'script') blocks raw innerHTML string assignment",
         "Comments lazy-load below the fold (scroll y>=650 before auditing comment selectors)"
+      ]
+    },
+    "open.spotify.com": {
+      "id": "spotify",
+      "probeUrl": "https://open.spotify.com/",
+      "composerSelector": "input[data-testid=\"search-input\"], form[role=\"search\"] input",
+      "sendSelector": "button[data-testid=\"play-button\"], [data-testid=\"now-playing-bar\"] button[data-testid=\"control-button-playpause\"]",
+      "stopSelector": "[data-testid=\"now-playing-bar\"] button[data-testid=\"control-button-playpause\"]",
+      "fill": "react-input",
+      "modeGuard": null,
+      "playerSelectors": {
+        "nowPlayingWidget": "[data-testid=\"now-playing-widget\"]",
+        "trackTitle": "[data-testid=\"context-item-info-title\"] a, [data-testid=\"context-item-link\"]",
+        "trackArtists": "[data-testid=\"context-item-info-subtitles\"] a, [data-testid=\"context-item-info-artist\"]",
+        "positionText": "[data-testid=\"playback-position\"]",
+        "durationText": "[data-testid=\"playback-duration\"]",
+        "progressBarInput": "[data-testid=\"playback-progressbar\"] input[type=\"range\"]",
+        "volumeBarInput": "[data-testid=\"volume-bar\"] input[type=\"range\"]",
+        "userWidget": "button[data-testid=\"user-widget-link\"]",
+        "loginButton": "button[data-testid=\"login-button\"]"
+      },
+      "virtualizedScroll": {
+        "enabled": true,
+        "scrollerSelector": "main [data-overlayscrollbars-viewport], .main-view-container [data-overlayscrollbars-viewport]",
+        "itemSelector": "[data-testid=\"tracklist-row\"]"
+      },
+      "traps": [
+        "Direct fetch to api.spotify.com/v1/* with web player token hits HTTP 429 rate limits; prefer SPA navigation (`spa-nav`) + virtualized DOM sweep or internal pathfinder GraphQL",
+        "2026 `/search/<query>/tracks` tracklist-rows do NOT carry `a[data-testid=\"internal-track-link\"]` — each row exposes `button[aria-label^=\"Play \"]` directly (`internal-track-link` exists on `/playlist/<id>` and `/collection/tracks`)",
+        "React SPA keeps old `[data-testid=\"tracklist-row\"]` mounted for 200-600ms after `history.pushState` — ALWAYS stamp existing rows with `data-wh-stale=\"1\"` (`spa-nav`) before navigating so you never click the previous playlist's row",
+        "Outer `.main-view-container` has overflow:hidden; real virtualized scroll container is `[data-overlayscrollbars-viewport]`",
+        "Audio stream uses Widevine EME (`HTMLMediaElement.mediaKeys`) — control playback via DOM/CDP (`play/pause/seek/volume`), never attempt raw PCM extraction"
       ]
     }
   }

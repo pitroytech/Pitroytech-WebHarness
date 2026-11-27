@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const SDK_VERSION = '3.1.0';
+export const SDK_VERSION = '3.2.0';
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
@@ -29,6 +29,8 @@ const SPA_AUTO_WAIT_SELECTORS = {
     'div.ql-editor[contenteditable="true"], rich-textarea div.ql-editor, button[data-test-id="bard-mode-menu-button"]',
   'grok.com':
     'div.tiptap.ProseMirror[contenteditable="true"][role="textbox"], button#model-select-trigger',
+  'open.spotify.com':
+    '[data-testid="now-playing-bar"], button[data-testid="user-widget-link"], button[data-testid="login-button"]',
 };
 
 export function resolveAutoWaitSelector(urlStr) {
@@ -275,7 +277,9 @@ export class WebHarnessClient {
     if (info) {
       try {
         const pingRes = await rawHttpRequest(info.port, info.token, 'GET', '/ping', null, 2500);
-        if (pingRes && pingRes.sdkVersion === SDK_VERSION) {
+        const remoteMajor = String(pingRes?.sdkVersion || '').split('.')[0];
+        const localMajor = SDK_VERSION.split('.')[0];
+        if (pingRes && (pingRes.sdkVersion === SDK_VERSION || (remoteMajor && remoteMajor === localMajor))) {
           this._conn = info;
           return info;
         }
@@ -332,7 +336,14 @@ export class WebHarnessClient {
       return await rawHttpRequest(conn.port, conn.token, method, route, body, timeoutMs);
     } catch (err) {
       const msg = String(err.message || err);
-      if (msg.includes('ANTI_BOT_GUARD') || msg.includes('is not open') || msg.includes('Async evaluation error')) {
+      if (
+        msg.includes('ANTI_BOT_GUARD') ||
+        msg.includes('CAPTCHA_GATE_BLOCKED') ||
+        msg.includes('PLAN_LOCK_GUARD') ||
+        msg.includes('CDP_METHOD_BLOCKED') ||
+        msg.includes('is not open') ||
+        msg.includes('Async evaluation error')
+      ) {
         throw err;
       }
       this._conn = null;
@@ -384,8 +395,25 @@ export class WebHarnessClient {
     return this.request('POST', '/discover-urls', { domain });
   }
 
-  setWindow({ visible, width, height, tabId, ns } = {}) {
-    return this.request('POST', '/window', { visible, width, height, tabId, ns: ns || this.defaultNs });
+  setWindow({ visible, width, height, navBar, tabId, ns } = {}) {
+    return this.request('POST', '/window', {
+      visible,
+      width,
+      height,
+      navBar,
+      tabId,
+      ns: ns || this.defaultNs,
+    });
+  }
+
+  nav(action = 'status', opts = {}) {
+    return this.request('POST', '/nav', {
+      ns: this._ns(opts),
+      tabId: opts.tabId || 'main',
+      action,
+      url: opts.url,
+      navBar: opts.navBar,
+    });
   }
 
   setViewport(viewportSpec, opts = {}) {
@@ -412,6 +440,7 @@ export class WebHarnessClient {
         tabId: opts.tabId || 'main',
         ensure: Boolean(opts.ensure),
         visible: opts.visible,
+        navBar: opts.navBar,
         width: opts.width ?? vp.width,
         height: opts.height ?? vp.height,
         profile: opts.profile || 'auto',
@@ -728,6 +757,94 @@ export class WebHarnessClient {
         tabId: opts.tabId || 'main',
         scriptId: opts.scriptId || 'auto',
         command,
+      }),
+    );
+  }
+
+  async a11ySnapshot(opts = {}) {
+    const res = await this._withTabRecovery(opts, () =>
+      this.request('POST', '/a11y-snapshot', {
+        ns: this._ns(opts),
+        tabId: opts.tabId || 'main',
+        rootSelector: opts.rootSelector,
+        viewportOnly: Boolean(opts.viewportOnly),
+        limit: opts.limit ?? 140,
+        filter: opts.filter || undefined,
+      }),
+    );
+    return { _trust: 'untrusted_web_dom', ...res };
+  }
+
+  act(action, targetOrOpts = {}, maybeOpts = {}) {
+    const opts =
+      typeof targetOrOpts === 'string'
+        ? { ...maybeOpts, target: targetOrOpts }
+        : { ...(targetOrOpts || {}) };
+    return this._withTabRecovery(opts, () =>
+      this.request('POST', '/act', {
+        ns: this._ns(opts),
+        tabId: opts.tabId || 'main',
+        action: String(action || 'click'),
+        target: opts.target || opts.ref || opts.selector,
+        matchText: opts.matchText,
+        text: opts.text,
+        key: opts.key,
+        clear: Boolean(opts.clear),
+        submit: Boolean(opts.submit),
+        deltaX: opts.deltaX ?? 0,
+        deltaY: opts.deltaY ?? 0,
+        x: opts.x,
+        y: opts.y,
+        guardPlanLock: opts.guardPlanLock !== false,
+        settleMs: opts.settleMs ?? 120,
+      }),
+    );
+  }
+
+  cdp(method, params = {}, opts = {}) {
+    return this._withTabRecovery(opts, () =>
+      this.request('POST', '/cdp', {
+        ns: this._ns(opts),
+        tabId: opts.tabId || 'main',
+        method,
+        params: params || {},
+      }),
+    );
+  }
+
+  async screenshot(opts = {}) {
+    const format = opts.format === 'jpeg' ? 'jpeg' : 'png';
+    const params = { format, ...(format === 'jpeg' ? { quality: opts.quality ?? 85 } : {}) };
+    const res = await this.cdp('Page.captureScreenshot', params, opts);
+    const b64 = res?.result?.data || '';
+    if (opts.outFile && b64) {
+      const abs = path.resolve(opts.outFile);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      const buf = Buffer.from(b64, 'base64');
+      fs.writeFileSync(abs, buf);
+      return { ok: true, format, savedTo: abs, bytes: buf.length };
+    }
+    return { ok: true, format, base64Length: b64.length, data: b64 };
+  }
+
+  spaNavigate(targetUrlOrPath, opts = {}) {
+    return this._withTabRecovery(opts, () =>
+      this.request('POST', '/spa-nav', {
+        ns: this._ns(opts),
+        tabId: opts.tabId || 'main',
+        url: String(targetUrlOrPath || ''),
+        staleSelector: opts.staleSelector,
+        waitSelector: opts.waitSelector,
+        timeoutMs: opts.timeoutMs ?? 8000,
+      }),
+    );
+  }
+
+  mediaState(opts = {}) {
+    return this._withTabRecovery(opts, () =>
+      this.request('POST', '/media-state', {
+        ns: this._ns(opts),
+        tabId: opts.tabId || 'main',
       }),
     );
   }

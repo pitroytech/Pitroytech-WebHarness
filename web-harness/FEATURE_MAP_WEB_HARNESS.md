@@ -1,39 +1,33 @@
-# Bản Đồ Tính Năng — Pitroytech WebHarness SDK v3.1 (`FEATURE_MAP_WEB_HARNESS.md`)
+# Bản Đồ Tính Năng — Pitroytech WebHarness SDK v3.2 (`FEATURE_MAP_WEB_HARNESS.md`)
 
 > Tài liệu ánh xạ chi tiết từng tính năng sang đúng file và cụm hàm phục vụ bảo trì & nâng cấp nhanh (tuân thủ quy tắc toàn cục).
-> **Cập nhật gần nhất:** `2026-11-27` (`v3.1.0` / AIO `v10.3.2`).
+> **Cập nhật gần nhất:** `2026-11-27` (`v3.2.0` / AIO `v10.3.5`).
 
 ---
 
-## 1. `web-harness/harness_preload.js` (In-Page X-Ray, Sweep, Clipboard & GM Sandbox)
+## 1. `web-harness/harness_preload.js` (In-Page X-Ray, `@ref` Snapshot, SPA/Media, Sweep & GM Sandbox)
 
 | Cụm hàm / Module | Tính năng phụ trách |
 | :--- | :--- |
 | `maskAsNative()`, `cloakedToString()` | Ngụy trang chữ ký `Function.prototype.toString` (`[native code]`) bằng `WeakMap` cho toàn bộ các hàm hook DOM, Network, Clipboard, Event. |
-| `findSandboxFromStack()`, `runInSandboxContext()` | Theo dõi ngữ cảnh `currentSandbox` và đối chiếu `pms-userscript-<id>.user.js` trong stack trace để quy thuộc chính xác lỗi async, DOM tạo mới và listener. |
-| **Page vs Sandbox Error Baseline** (`pageErrorLog`, `pushPageError`, `isBenignBrowserNotice`) | Tách bạch lỗi cấp trang xảy ra trước khi tiêm (`preExistingPageErrors`), lỗi phát sinh mới (`newPageErrorsDuringRun`, gắn nhãn `benignBrowserNotice` cho `ResizeObserver loop`), và lỗi thuộc về script (`sandboxErrors`). |
-| **Continuous Sandbox DOM Tracking** (`origCreateElement`, `origCreateElementNS`, `sandboxNodeRefs`, `collectConnectedSandboxNodes`) | Ghi nhận qua `WeakRef` mọi phần tử DOM do script tạo ra ở **bất kỳ độ sâu nào** trong cây trang (kể cả sau `settleMs`) và tự động gỡ sạch 100% khi gọi `teardownUserscript()`. |
-| **Smart Selector Audit & Post-Scroll Re-Audit** (`recordSelectorHit`, `classifySelectorAudit`, `auditSelectors`) | Phân loại các selector có `maxMatches === 0` thành `selfProbes`, `stateProbes`, và `deadSelectors`; `auditSelectors(scriptId)` cho phép đọc lại audit sau khi Worker cuộn/mở panel động. |
-| **Deep Inspector & Shadowed `.style` Detector** (`inspectSelector`, `snapshotLayoutTargets`) | Đo hình học, khả năng che khuất, React Fiber, CSS typography & box đã phân giải (`textWrap`, `whiteSpace`, `lineHeight`, `boxDecorationBreak`, `paddingLeft/Right`, `marginLeft/Right`), và gắn cờ `shadowedStyleProp` khi Custom Element che khuất `.style` (`!(el.style instanceof CSSStyleDeclaration)`). |
-| **Clipboard Interceptor** (`pushClipboardRecord`, `getClipboardLog`) | Chặn và giải mã ở chế độ ẩn cả 4 kênh sao chép: `navigator.clipboard.write(ClipboardItem)` (đọc Blob `text/html`, `text/plain`), `navigator.clipboard.writeText`, sự kiện `document.execCommand('copy')`, và `GM_setClipboard`. |
-| **Virtualized Scroll & Geometry Engine** (`scrollToStable`, `sweepVirtualized`, `snapshotLayoutTargets`) | `scrollToStable()` hội tụ toạ độ phần tử chống trôi do `TALVT` (kèm timeout fallback `45ms` chống kẹt `requestAnimationFrame` trên tab nền); `sweepVirtualized()` tự dò scroll container, cuộn hết trang chờ chiều cao ổn định và gom phần tử khử trùng lặp. |
-| **SingleFile-Grade Fixture Exporter** (`collectAccessibleCssText`, `exportFixture`) | Nhúng phẳng toàn bộ `CSSStyleSheet.cssRules` truy cập được vào `<style data-pms-inlined-sheets>` trước khi lọc bỏ `<script>`, giúp bản chụp HTML offline bảo toàn 100% bố cục. |
-| **Tampermonkey Sandbox & Pre-Scroll** (`executeCompiledUserscript`, `teardownUserscript`, `triggerMenuCommand`) | Hỗ trợ `opts.preScroll` (px hoặc CSS selector, đợi ~400ms kích hoạt lazy-load trước khi tiêm/chờ `settleMs`); cung cấp đầy đủ `GM_*` (`GM_xmlhttpRequest` SSE, `GM_setClipboard`, `exportFunction`, `cloneInto`) và kiểm toán `compatWarnings`. |
+| **Agent-Browser `@e1..@eN` Snapshot & Action Resolver** (`snapshotInteractive`, `resolveActionTarget`, `isCaptchaOrBotChallengeNode`, `isPlanLockedNode`) | Quét phần tử tương tác (kể cả trong open Shadow DOM), gán `data-wh-ref="eN"` + `WeakRef` trả về `treeText` siêu nén (~90% ít token hơn HTML); tự cuộn vào vùng nhìn và chặn cứng `CAPTCHA_GATE_BLOCKED` & `PLAN_LOCK_GUARD`. |
+| **SPA Anti-Stale Navigation & Media Telemetry** (`spaNavigate`, `readMediaState`) | Gắn cờ `data-wh-stale="1"` trước `history.pushState` + `popstate` và đợi hàng mới `:not([data-wh-stale="1"])`; đọc đồng bộ `<audio>/<video>`, cờ Widevine EME `hasEmeMediaKeys`, `navigator.mediaSession` và thanh phát nhạc DOM. |
+| **OverlayScrollbars & Virtualized Scroll Engine** (`detectPrimaryScrollContainer`, `scrollToStable`, `sweepVirtualized`) | Tự động nhận diện `[data-overlayscrollbars-viewport]` (Spotify, Notion, Linear) lẫn `.thread-scroll-container` (`TALVT`), cuộn hội tụ toạ độ chống kẹt `rAF` off-screen và khử trùng lặp phần tử. |
+| **Continuous Sandbox DOM Tracking & Selector Audit** (`sandboxNodeRefs`, `collectConnectedSandboxNodes`, `classifySelectorAudit`, `auditSelectors`) | Ghi nhận qua `WeakRef` mọi phần tử do Userscript tạo ra ở bất kỳ độ sâu nào trong cây React/Polymer, gỡ sạch 100% khi `teardownUserscript()`, và phân loại `deadSelectors` vs `selfProbes` vs `stateProbes`. |
+| **Deep Inspector, Clipboard & SingleFile Exporter** (`inspectSelector`, `snapshotLayoutTargets`, `getClipboardLog`, `exportFixture`) | Đo hình học, React Fiber, CSS typography/box, phát hiện `shadowedStyleProp` (`<yt-attributed-string>`), bắt 4 kênh Clipboard ngầm và nhúng phẳng `CSSStyleSheet.cssRules` vào HTML offline. |
 
 ---
 
-## 2. `app/src-tauri/src/aio/web_harness.rs` (Rust Native Host, Anti-Bot Gate & Multi-Agent Router)
+## 2. `app/src-tauri/src/aio/web_harness.rs` (Rust Native Host, CDP Bridge, Navigator Bar & Safety Gates)
 
 | Cụm hàm / Endpoint | Tính năng phụ trách |
 | :--- | :--- |
 | `classify_domain_risk()`, `resolve_profile_dir_checked()` | Cổng an toàn Anti-Bot 3 tầng (`TrustedAio`, `RedAntiBot`, `NeutralUnknown`); hỗ trợ `--profile auto`, `isolated`, `burner:<name>`, `shared`. |
-| `qualify_tab_id(ns, tab_id)`, `TabInfo { owner_ns, ... }` | Cô lập tab theo namespace của từng Worker (`--ns`); `POST /close` hỗ trợ cả `all: true` lẫn `tabId: "all" \| "*"` và chỉ đóng tab thuộc cùng `owner_ns` trừ khi có `forceAllNamespaces`. |
-| `POST /open` (`ensure: true`, Adaptive SPA Ready, `.show()` Unthrottling) | Mở mới hoặc tái sử dụng tức thời (`<5ms`) tab đang sống; gọi tường minh `wv.show()` trên child WebView2 để giữ `IsVisible = TRUE` bên trong cửa sổ cha off-screen `(-16000, -16000)`; mặc định `waitReadyMs: 18000` (clamp `60000`), trả kèm `"partialReady": true` nếu SPA chậm. |
-| `POST /viewport` | Đổi kích thước cửa sổ ngầm và toàn bộ bounds của WebView động (`LogicalSize` / `PhysicalSize`) ngay giữa phiên làm việc để test responsive & sidebar. |
-| `POST /eval`, `eval_async_in_tab()` | Biên dịch hàm thực thi ở tầng C++ `ICoreWebView2::ExecuteScript` theo `wrapMode` (`"expr"` vs `"body"`) do SDK xác thực. |
-| `POST /blueprint`, `POST /query`, `POST /sweep` | Gắn nhãn `_trust: "untrusted_web_dom"` trên dữ liệu DOM thô từ trang web để chống Prompt Injection vào ngữ cảnh LLM. |
-| `POST /inject`, `POST /audit-selectors`, `POST /clipboard`, `POST /layout-snapshot` | Điều phối tiêm Userscript (`preScroll` + `settleMs`), đọc lại `selectorAudit` mới nhất sau cuộn/mở panel, đọc/xóa Clipboard và chụp hình học phục vụ `layout-diff`. |
-| `start_gm_xhr_pump()`, `execute_gm_xhr_into_webview()`, `validate_gm_xhr_url()` | Cầu nối mạng miễn nhiễm CORS/CSP có bảo vệ chống SSRF, hỗ trợ streaming SSE theo chunk và whitelist `--allow-local-ports`. |
+| **Autoplay Unlock & Off-Screen Unthrottling** (`POST /open`) | Truyền `--autoplay-policy=no-user-gesture-required` cho mọi WebView2 con và gọi `wv.show()` (`IsVisible = TRUE`) để không bao giờ bị chặn phát âm thanh hoặc bóp `rAF`/Timer. |
+| **Collapsible Studio Navigator Bar** (`GET /ui/nav`, `POST /nav`, `ensure_nav_webview_mounted`, `layout_tabs_in_host`) | Gắn thanh điều hướng `40px` (`wh-nav`: `← Lùi`, `→ Tiến`, `↻ Tải lại`, `⌂ Home`, chuyển Tab, ô URL, `Ẩn thanh`, `Ẩn nền`) khi `visible == true`; tự thu về `0px` khi bấm `Ẩn thanh` (`navBar: false`) hoặc khi chạy nền off-screen để bảo toàn 100% khung nhìn chuẩn của App. |
+| **Native WebView2 CDP Bridge & Trusted Input** (`call_cdp_safe`, `is_allowed_cdp_method`, `POST /cdp`, `POST /act`) | Gọi `ICoreWebView2::CallDevToolsProtocolMethod` bất đồng bộ không khóa UI thread với allowlist an toàn (`Input.*` mang `isTrusted = true`, `Page.captureScreenshot` chụp cả Canvas/WebGL, `DOM.getDocument` `pierce: true` xuyên closed Shadow DOM, `Accessibility.getFullAXTree`) và chặn mọi can thiệp Cookie/TLS/Proxy. |
+| `POST /a11y-snapshot`, `POST /spa-nav`, `POST /media-state`, `POST /blueprint`, `POST /query`, `POST /sweep` | Điều phối cây tương tác `@eN`, chuyển trang SPA chống DOM cũ, đọc trạng thái Media/EME và gắn nhãn `_trust: "untrusted_web_dom"`. |
+| `start_gm_xhr_pump()`, `validate_gm_xhr_url()` | Cầu nối mạng `GM_xmlhttpRequest` hỗ trợ streaming SSE kèm tường lửa chống SSRF bảo vệ cổng nội bộ. |
 
 ---
 
@@ -41,10 +35,7 @@
 
 | Cụm hàm / Lệnh | Tính năng phụ trách |
 | :--- | :--- |
-| `findLatestBuiltExe()`, `defaultConfigFile()`, `loadSiteKnowledge()`, `ensureDaemon()`, `closeAll()` (`sdk.mjs`) | Hỗ trợ biến môi trường độc lập (`WEB_HARNESS_CONFIG`, `WEB_HARNESS_PORT`, `WEB_HARNESS_TOKEN`, `WEB_HARNESS_BIN`, `WEB_HARNESS_NS`); `loadSiteKnowledge()` / CLI `knowledge [<domain>]` tra cứu offline tức thì `site-knowledge.json`; quét tự động `dist/` của repo gốc & worktree. |
-| `resolveAutoWaitSelector()`, `open()` (`sdk.mjs` / `--auto-wait`) | Mặc định `waitReadyMs = 18000`; tự điền `waitSelector` chuẩn 2026 cho `chatgpt.com`, `claude.ai`, `gemini.google.com`, `grok.com` khi bật `autoWait: true` / `--auto-wait`. |
-| **Poka-Yoke `eval(arg1, arg2)` & `classifyJsWrapMode()`** (`sdk.mjs`) | Tự unwrap `{ js, ...opts }`, hỗ trợ `opts.waitMs` → `opts.timeoutMs`, ném `TypeError` chuẩn `[WHAT] / [WHY] / [FIX]` nếu truyền nhầm `eval(tabId, js)`, và dùng `AsyncFunction` phân biệt biểu thức/IIFE vs `--body`. |
-| `diagnoseUserscript()`, `auditSelectors()` (`sdk.mjs` / CLI) | Truyền `preScroll` (`--pre-scroll <px|sel>`) vào `diagnose` / `layout-diff`; thêm lệnh `audit-selectors [--id <scriptId>]` đọc lại `selectorAudit`. |
-| `withTabAutoReopen()` (`sdk.mjs`) | Tự động mở lại `--url <fallback>` nếu tab bị đóng hoặc host vừa khởi động lại. |
-| `layoutDiff()` (`sdk.mjs` / CLI `layout-diff`) | Chụp hình học & CSS typography/box của phần tử mục tiêu trước/sau khi tiêm script và tính bảng chênh lệch `deltas`. |
-| `applyPick()`, `emitJson()` (`pms-harness.mjs`) | Lọc kết quả JSON theo đường dẫn chấm (`--pick`), lưu trực tiếp file UTF-8 không BOM (`--out`) kèm bản tóm tắt gọn, và xuất thống nhất mọi JSON (`ok: true/false`) ra `stdout`. |
+| `loadSiteKnowledge()`, `resolveAutoWaitSelector()` (`sdk.mjs`) | Tra cứu offline `<2ms` kho tri thức `site-knowledge.json` v3.2 (bao gồm `open.spotify.com`) và tự động điền `waitSelector` khi bật `--auto-wait`. |
+| `a11ySnapshot()`, `act()`, `cdp()`, `screenshot()`, `spaNavigate()`, `mediaState()`, `nav()` | Bộ API & CLI v3.2 cho tương tác phần cứng `isTrusted=true`, chụp ảnh màn hình/Canvas qua CDP, điều hướng SPA và bật/tắt thanh Navigator (`--navbar true\|false`). |
+| **Poka-Yoke `eval(arg1, arg2)` & `classifyJsWrapMode()`** (`sdk.mjs`) | Chặn lỗi ngược tham số `.eval(tabId, js)` và tự phân biệt biểu thức/async IIFE vs statement body (`--body`). |
+| `layoutDiff()`, `applyPick()`, `emitJson()` (`pms-harness.mjs`) | Đo chênh lệch hình học trước/sau khi tiêm Userscript, lọc JSON bằng `--pick` và ghi trực tiếp UTF-8 không BOM qua `--out`. |

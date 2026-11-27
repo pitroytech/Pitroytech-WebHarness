@@ -1,7 +1,9 @@
-//! Pitroytech WebHarness Host v3.1 (`pitroytech-web-harness-host`)
+//! Pitroytech WebHarness Host v3.2 (`pitroytech-web-harness-host`)
 //!
 //! Standalone, zero-coupling Tauri v2 + WebView2 multi-agent reverse-engineering,
-//! virtualized scroll sweep, headless clipboard capture & Tampermonkey userscript sandbox host.
+//! native CDP hardware-trusted input (`isTrusted=true`), `@eN` semantic snapshot,
+//! collapsible Studio Navigator Bar, virtualized scroll sweep, headless clipboard capture
+//! & Tampermonkey userscript sandbox host.
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -18,7 +20,9 @@ use tauri::{
 };
 
 pub const HOST_WINDOW: &str = "web-harness-host";
-pub const SDK_VERSION: &str = "3.1.0";
+pub const NAV_WEBVIEW_LABEL: &str = "wh-nav";
+pub const NAV_BAR_LOGICAL_HEIGHT: f64 = 40.0;
+pub const SDK_VERSION: &str = "3.2.0";
 const PRELOAD_JS: &str = include_str!("../../web-harness/harness_preload.js");
 
 /// Trusted AI Chat & Search sites where `profile: "auto"` may inherit a configured account slot
@@ -157,6 +161,7 @@ struct HarnessRegistry {
     tabs: HashMap<String, TabInfo>,
     active_label: String,
     visible: bool,
+    nav_bar: bool,
     width: u32,
     height: u32,
 }
@@ -168,6 +173,7 @@ static REQ_SEQ: AtomicU64 = AtomicU64::new(1);
 static TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
 static PUMP_STARTED: AtomicBool = AtomicBool::new(false);
 static HARNESS_PORT: AtomicU16 = AtomicU16::new(0);
+static HARNESS_TOKEN: OnceLock<String> = OnceLock::new();
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -201,6 +207,7 @@ fn registry() -> &'static Mutex<HarnessRegistry> {
             tabs: HashMap::new(),
             active_label: String::new(),
             visible: false,
+            nav_bar: true,
             width: 1440,
             height: 900,
         })
@@ -371,6 +378,7 @@ pub fn start_with_config(app: AppHandle, cfg: HarnessHostConfig) -> Result<u16, 
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     HARNESS_PORT.store(port, Ordering::SeqCst);
     let token = generate_session_token();
+    let _ = HARNESS_TOKEN.set(token.clone());
     std::fs::create_dir_all(&cfg.data_dir).map_err(|e| e.to_string())?;
     let info = json!({
         "port": port,
@@ -618,10 +626,10 @@ fn read_http_req(stream: &mut TcpStream) -> Result<HttpReq, String> {
     let mut first = lines.next().unwrap_or("").split_whitespace();
     let method = first.next().unwrap_or("").to_string();
     let raw_target = first.next().unwrap_or("/").to_string();
-    let path = raw_target
+    let (path, query_str) = raw_target
         .split_once('?')
-        .map(|(p, _)| p.to_string())
-        .unwrap_or(raw_target);
+        .map(|(p, q)| (p.to_string(), q.to_string()))
+        .unwrap_or((raw_target, String::new()));
 
     let mut content_len = 0usize;
     let mut token = String::new();
@@ -631,6 +639,16 @@ fn read_http_req(stream: &mut TcpStream) -> Result<HttpReq, String> {
                 "content-length" => content_len = v.trim().parse().unwrap_or(0),
                 "x-pms-harness-token" => token = v.trim().to_string(),
                 _ => {}
+            }
+        }
+    }
+    if token.is_empty() && method == "GET" && path == "/ui/nav" {
+        for pair in query_str.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                if k == "token" {
+                    token = v.trim().to_string();
+                    break;
+                }
             }
         }
     }
@@ -668,6 +686,109 @@ fn write_http_json(stream: &mut TcpStream, status: &str, val: &Value) -> std::io
     )
 }
 
+fn write_http_html(stream: &mut TcpStream, html: &str) -> std::io::Result<()> {
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+        html.len()
+    )
+}
+
+fn render_nav_toolbar_html(token: &str) -> String {
+    let tok_json = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into());
+    format!(
+        r#"<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{
+    height: 40px; overflow: hidden;
+    background: #18181b; color: #e4e4e7;
+    font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    font-size: 12px; user-select: none;
+    border-bottom: 1px solid rgba(255,255,255,0.09);
+  }}
+  .bar {{ display: flex; align-items: center; gap: 5px; height: 39px; padding: 0 8px; }}
+  button {{
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    height: 26px; min-width: 26px; padding: 0 7px;
+    border-radius: 6px; border: 1px solid rgba(255,255,255,0.09);
+    background: #242428; color: #e4e4e7;
+    font: inherit; font-weight: 500; cursor: pointer;
+  }}
+  button:hover {{ background: #2e2e34; border-color: rgba(255,255,255,0.18); }}
+  button.ico {{ padding: 0; width: 26px; }}
+  button.tab-pill {{
+    max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    background: rgba(30,215,96,0.12); border-color: rgba(30,215,96,0.32); color: #6ee7b7;
+  }}
+  button.subtle {{ color: #a1a1aa; }}
+  svg {{ width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.9; fill: none; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }}
+  .url-wrap {{ flex: 1; min-width: 120px; display: flex; }}
+  input#url {{
+    width: 100%; height: 26px; padding: 0 10px;
+    border-radius: 6px; border: 1px solid rgba(255,255,255,0.11);
+    background: #121214; color: #f4f4f5;
+    font: 12px 'Consolas', 'SF Mono', monospace; outline: none;
+  }}
+  input#url:focus {{ border-color: rgba(56,189,248,0.65); background: #09090b; }}
+</style>
+</head>
+<body>
+<div class="bar">
+  <button class="ico" id="b-back" title="Lùi lại"><svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg></button>
+  <button class="ico" id="b-fwd" title="Tiến tới"><svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
+  <button class="ico" id="b-rel" title="Tải lại"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+  <button class="ico" id="b-home" title="Trang gốc"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg></button>
+  <button class="tab-pill" id="b-tab" title="Chuyển Tab">Tab 1/1</button>
+  <div class="url-wrap"><input id="url" type="text" spellcheck="false" placeholder="Nhập URL rồi nhấn Enter..." /></div>
+  <button class="subtle" id="b-collapse" title="Ẩn thanh điều hướng (ra giao diện App)"><svg viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg><span>Ẩn thanh</span></button>
+  <button class="subtle" id="b-bg" title="Ẩn cửa sổ chạy nền"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg><span>Ẩn nền</span></button>
+</div>
+<script>
+const TOKEN = {tok_json};
+const urlInp = document.getElementById('url');
+const tabBtn = document.getElementById('b-tab');
+let editing = false;
+urlInp.addEventListener('focus', () => {{ editing = true; urlInp.select(); }});
+urlInp.addEventListener('blur', () => {{ editing = false; }});
+async function callNav(action, extra = {{}}) {{
+  try {{
+    const r = await fetch('/nav', {{
+      method: 'POST',
+      headers: {{ 'Content-Type': 'application/json', 'x-pms-harness-token': TOKEN }},
+      body: JSON.stringify({{ action, ...extra }})
+    }});
+    const d = await r.json();
+    if (d && d.ok) {{
+      if (!editing && typeof d.url === 'string' && d.url) urlInp.value = d.url;
+      tabBtn.textContent = `${{d.tabIndex || 1}}/${{d.tabCount || 1}} · ${{d.activeTab || 'main'}}`;
+    }}
+  }} catch (_) {{}}
+}}
+document.getElementById('b-back').onclick = () => callNav('back');
+document.getElementById('b-fwd').onclick = () => callNav('forward');
+document.getElementById('b-rel').onclick = () => callNav('reload');
+document.getElementById('b-home').onclick = () => callNav('home');
+tabBtn.onclick = () => callNav('next-tab');
+document.getElementById('b-collapse').onclick = () => callNav('hide-nav');
+document.getElementById('b-bg').onclick = () => callNav('hide-window');
+urlInp.addEventListener('keydown', (e) => {{
+  if (e.key === 'Enter' && urlInp.value.trim()) {{
+    e.preventDefault(); editing = false; urlInp.blur();
+    callNav('go', {{ url: urlInp.value.trim() }});
+  }}
+}});
+callNav('status');
+setInterval(() => callNav('status'), 1100);
+</script>
+</body>
+</html>"#
+    )
+}
+
 fn serve_client(app: &AppHandle, expected_token: &str, mut stream: TcpStream) -> std::io::Result<()> {
     let req = match read_http_req(&mut stream) {
         Ok(r) => r,
@@ -679,6 +800,9 @@ fn serve_client(app: &AppHandle, expected_token: &str, mut stream: TcpStream) ->
             "403 Forbidden",
             &json!({ "ok": false, "error": "Invalid or missing x-pms-harness-token" }),
         );
+    }
+    if req.method == "GET" && req.path == "/ui/nav" {
+        return write_http_html(&mut stream, &render_nav_toolbar_html(expected_token));
     }
     match handle_route(app, &req) {
         Ok(res) => write_http_json(&mut stream, "200 OK", &res),
@@ -726,7 +850,7 @@ fn ensure_host_window(app: &AppHandle, visible: bool, width: u32, height: u32) -
     }
 
     let mut builder = tauri::window::WindowBuilder::new(app, HOST_WINDOW)
-        .title("Pitroytech WebHarness v3.1 — Live DOM & Userscript Inspector")
+        .title("Pitroytech WebHarness v3.2 — Live DOM, CDP & Userscript Studio")
         .inner_size(w as f64, h as f64)
         .min_inner_size(360.0, 360.0)
         .skip_taskbar(!visible)
@@ -742,20 +866,33 @@ fn ensure_host_window(app: &AppHandle, visible: bool, width: u32, height: u32) -
     #[cfg(target_os = "windows")]
     apply_stealth_or_visible_win32(&window, visible);
 
+    let app_ev = app.clone();
     let win_clone = window.clone();
-    window.on_window_event(move |ev| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
-            let has_tabs = !registry()
+    window.on_window_event(move |ev| match ev {
+        tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            let cur_active = registry()
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .tabs
-                .is_empty();
+                .active_label
+                .clone();
+            layout_tabs_in_host(&app_ev, &cur_active);
+        }
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            let (has_tabs, cur_active) = {
+                let mut reg = registry().lock().unwrap_or_else(|p| p.into_inner());
+                let has = !reg.tabs.is_empty();
+                if has {
+                    reg.visible = false;
+                }
+                (has, reg.active_label.clone())
+            };
             if has_tabs {
                 api.prevent_close();
                 let _ = update_host_visibility(&win_clone, false);
-                registry().lock().unwrap_or_else(|p| p.into_inner()).visible = false;
+                layout_tabs_in_host(&app_ev, &cur_active);
             }
         }
+        _ => {}
     });
 
     let mut reg = registry().lock().unwrap_or_else(|p| p.into_inner());
@@ -952,10 +1089,206 @@ fn eval_async_in_tab(wv: &tauri::Webview, body_code: &str, timeout_ms: u64) -> R
     }
 }
 
+pub fn is_allowed_cdp_method(method: &str) -> bool {
+    matches!(
+        method.trim(),
+        "Input.dispatchMouseEvent"
+            | "Input.dispatchKeyEvent"
+            | "Input.insertText"
+            | "Page.captureScreenshot"
+            | "Page.getLayoutMetrics"
+            | "Page.navigate"
+            | "Page.reload"
+            | "DOM.getDocument"
+            | "DOM.describeNode"
+            | "Accessibility.getFullAXTree"
+            | "Accessibility.getPartialAXTree"
+            | "Runtime.evaluate"
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn call_cdp_safe(
+    wv: &tauri::Webview,
+    method: &str,
+    params: &Value,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let clean_method = method.trim();
+    if !is_allowed_cdp_method(clean_method) {
+        return Err(format!(
+            "CDP_METHOD_BLOCKED: Method '{clean_method}' is outside WebHarness's safe inspection & hardware-input allowlist."
+        ));
+    }
+    let params_str = if params.is_null() {
+        "{}".to_string()
+    } else {
+        serde_json::to_string(params).unwrap_or_else(|_| "{}".to_string())
+    };
+    let method_utf16: Vec<u16> = clean_method
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let params_utf16: Vec<u16> = params_str
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+    wv.with_webview(move |platform_wv| unsafe {
+        use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+        use windows_webview::core::PCWSTR;
+
+        let Ok(core) = platform_wv.controller().CoreWebView2() else {
+            let _ = tx.send(Err("CoreWebView2 controller is not ready".into()));
+            return;
+        };
+        let tx_cb = tx.clone();
+        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+            move |hr: windows_webview::core::Result<()>, json_res: String| {
+                match hr {
+                    Ok(()) => {
+                        let _ = tx_cb.send(Ok(json_res));
+                    }
+                    Err(e) => {
+                        let _ = tx_cb.send(Err(format!("CDP HRESULT error: {e}")));
+                    }
+                }
+                Ok(())
+            },
+        ));
+        if let Err(e) = core.CallDevToolsProtocolMethod(
+            PCWSTR(method_utf16.as_ptr()),
+            PCWSTR(params_utf16.as_ptr()),
+            &handler,
+        ) {
+            let _ = tx.send(Err(format!("CallDevToolsProtocolMethod failed: {e}")));
+        }
+    })
+    .map_err(|e| format!("Failed to access native WebView2 handle: {e}"))?;
+
+    let raw = rx
+        .recv_timeout(timeout)
+        .map_err(|_| format!("CDP '{clean_method}' timed out after {}ms", timeout.as_millis()))??;
+    Ok(serde_json::from_str(&raw).unwrap_or(Value::String(raw)))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn call_cdp_safe(
+    _wv: &tauri::Webview,
+    method: &str,
+    _params: &Value,
+    _timeout: Duration,
+) -> Result<Value, String> {
+    if !is_allowed_cdp_method(method) {
+        return Err(format!(
+            "CDP_METHOD_BLOCKED: Method '{}' is outside WebHarness's safe allowlist.",
+            method.trim()
+        ));
+    }
+    Err("Native WebView2 CDP bridge is only supported on Windows hosts.".into())
+}
+
+fn map_cdp_key_spec(raw_key: &str) -> (&'static str, &'static str, u32, Option<&'static str>) {
+    match raw_key.trim() {
+        "Enter" | "Return" => ("Enter", "Enter", 13, Some("\r")),
+        "Tab" => ("Tab", "Tab", 9, None),
+        "Escape" | "Esc" => ("Escape", "Escape", 27, None),
+        "Backspace" => ("Backspace", "Backspace", 8, None),
+        "Delete" => ("Delete", "Delete", 46, None),
+        " " | "Space" => (" ", "Space", 32, Some(" ")),
+        "ArrowUp" | "Up" => ("ArrowUp", "ArrowUp", 38, None),
+        "ArrowDown" | "Down" => ("ArrowDown", "ArrowDown", 40, None),
+        "ArrowLeft" | "Left" => ("ArrowLeft", "ArrowLeft", 37, None),
+        "ArrowRight" | "Right" => ("ArrowRight", "ArrowRight", 39, None),
+        "Home" => ("Home", "Home", 36, None),
+        "End" => ("End", "End", 35, None),
+        "PageUp" => ("PageUp", "PageUp", 33, None),
+        "PageDown" => ("PageDown", "PageDown", 34, None),
+        _ => ("Enter", "Enter", 13, Some("\r")),
+    }
+}
+
+fn dispatch_cdp_key(wv: &tauri::Webview, raw_key: &str) -> Result<(), String> {
+    let (key, code, vk, text_opt) = map_cdp_key_spec(raw_key);
+    let mut down = json!({
+        "type": if text_opt.is_some() { "keyDown" } else { "rawKeyDown" },
+        "key": key,
+        "code": code,
+        "windowsVirtualKeyCode": vk,
+        "nativeVirtualKeyCode": vk,
+    });
+    if let Some(t) = text_opt {
+        down["text"] = json!(t);
+        down["unmodifiedText"] = json!(t);
+    }
+    let _ = call_cdp_safe(wv, "Input.dispatchKeyEvent", &down, Duration::from_secs(4))?;
+    let up = json!({
+        "type": "keyUp",
+        "key": key,
+        "code": code,
+        "windowsVirtualKeyCode": vk,
+        "nativeVirtualKeyCode": vk,
+    });
+    let _ = call_cdp_safe(wv, "Input.dispatchKeyEvent", &up, Duration::from_secs(4))?;
+    Ok(())
+}
+
+fn dispatch_cdp_click_at(wv: &tauri::Webview, x: i64, y: i64, click_count: u32) -> Result<(), String> {
+    let _ = call_cdp_safe(
+        wv,
+        "Input.dispatchMouseEvent",
+        &json!({ "type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0 }),
+        Duration::from_secs(4),
+    )?;
+    for cnt in 1..=click_count.max(1) {
+        let _ = call_cdp_safe(
+            wv,
+            "Input.dispatchMouseEvent",
+            &json!({ "type": "mousePressed", "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": cnt }),
+            Duration::from_secs(4),
+        )?;
+        let _ = call_cdp_safe(
+            wv,
+            "Input.dispatchMouseEvent",
+            &json!({ "type": "mouseReleased", "x": x, "y": y, "button": "left", "buttons": 0, "clickCount": cnt }),
+            Duration::from_secs(4),
+        )?;
+    }
+    Ok(())
+}
+
+fn ensure_nav_webview_mounted(app: &AppHandle, window: &tauri::Window, w: u32, nav_h: u32) {
+    if let Some(existing) = app.get_webview(NAV_WEBVIEW_LABEL) {
+        let _ = existing.set_bounds(phys_rect(0, 0, w, nav_h));
+        let _ = existing.show();
+        return;
+    }
+    let port = HARNESS_PORT.load(Ordering::Relaxed);
+    let Some(token) = HARNESS_TOKEN.get() else { return };
+    if port == 0 {
+        return;
+    }
+    let Ok(nav_url) = Url::parse(&format!("http://127.0.0.1:{port}/ui/nav?token={token}")) else {
+        return;
+    };
+    let nav_dir = host_config().data_dir.join("browser").join("harness-ui-nav");
+    let _ = std::fs::create_dir_all(&nav_dir);
+    let builder = WebviewBuilder::new(NAV_WEBVIEW_LABEL, WebviewUrl::External(nav_url))
+        .data_directory(nav_dir);
+    if let Ok(wv) = window.add_child(
+        builder,
+        Position::Physical(PhysicalPosition::new(0, 0)),
+        Size::Physical(PhysicalSize::new(w, nav_h)),
+    ) {
+        let _ = wv.show();
+    }
+}
+
 fn layout_tabs_in_host(app: &AppHandle, active_label: &str) {
     let Some(window) = app.get_window(HOST_WINDOW) else { return };
     let scale = window.scale_factor().unwrap_or(1.0).max(1.0);
-    let (cfg_w, cfg_h, labels) = {
+    let (cfg_w, cfg_h, vis, nav_bar, eff_active, labels) = {
         let mut reg = registry().lock().unwrap_or_else(|p| p.into_inner());
         if !active_label.is_empty() {
             reg.active_label = active_label.to_string();
@@ -963,6 +1296,9 @@ fn layout_tabs_in_host(app: &AppHandle, active_label: &str) {
         (
             reg.width,
             reg.height,
+            reg.visible,
+            reg.nav_bar,
+            reg.active_label.clone(),
             reg.tabs.values().map(|t| t.label.clone()).collect::<Vec<_>>(),
         )
     };
@@ -973,10 +1309,26 @@ fn layout_tabs_in_host(app: &AppHandle, active_label: &str) {
     let h = raw.height.max(360);
     let parked_x = -((w as i32) + 800);
 
+    let show_nav = vis && nav_bar && !labels.is_empty();
+    let nav_h = if show_nav {
+        (NAV_BAR_LOGICAL_HEIGHT * scale).round() as u32
+    } else {
+        0
+    };
+
+    if show_nav {
+        ensure_nav_webview_mounted(app, &window, w, nav_h);
+    } else if let Some(nav_wv) = app.get_webview(NAV_WEBVIEW_LABEL) {
+        let _ = nav_wv.set_bounds(phys_rect(parked_x, 0, w, 40));
+    }
+
+    let content_y = nav_h as i32;
+    let content_h = h.saturating_sub(nav_h).max(200);
+
     for lbl in labels {
         if let Some(wv) = app.get_webview(&lbl) {
-            let x = if lbl == active_label { 0 } else { parked_x };
-            let _ = wv.set_bounds(phys_rect(x, 0, w, h));
+            let x = if lbl == eff_active { 0 } else { parked_x };
+            let _ = wv.set_bounds(phys_rect(x, content_y, w, content_h));
             let _ = wv.show();
         }
     }
@@ -1068,11 +1420,16 @@ fn handle_route(app: &AppHandle, req: &HttpReq) -> Result<Value, String> {
         }
 
         ("POST", "/window") | ("POST", "/viewport") => {
-            let (cur_vis, cur_w, cur_h, cur_active) = {
+            let (cur_vis, cur_nav, cur_w, cur_h, cur_active) = {
                 let reg = registry().lock().unwrap_or_else(|p| p.into_inner());
-                (reg.visible, reg.width, reg.height, reg.active_label.clone())
+                (reg.visible, reg.nav_bar, reg.width, reg.height, reg.active_label.clone())
             };
             let vis = req.body.get("visible").and_then(Value::as_bool).unwrap_or(cur_vis);
+            let nav_bar = req
+                .body
+                .get("navBar")
+                .and_then(Value::as_bool)
+                .unwrap_or(if !cur_vis && vis { true } else { cur_nav });
             let w = req
                 .body
                 .get("width")
@@ -1087,6 +1444,7 @@ fn handle_route(app: &AppHandle, req: &HttpReq) -> Result<Value, String> {
                 .map(|n| n as u32)
                 .unwrap_or(cur_h)
                 .clamp(360, 1800);
+            registry().lock().unwrap_or_else(|p| p.into_inner()).nav_bar = nav_bar;
             let _ = ensure_host_window(app, vis, w, h)?;
 
             let ns = ns_from_body(&req.body);
@@ -1118,9 +1476,123 @@ fn handle_route(app: &AppHandle, req: &HttpReq) -> Result<Value, String> {
             Ok(json!({
                 "ok": true,
                 "visible": vis,
+                "navBar": nav_bar,
                 "width": w,
                 "height": h,
                 "liveViewport": live_vp,
+            }))
+        }
+
+        ("POST", "/nav") => {
+            let action = str_opt(&req.body, "action").unwrap_or_else(|| "status".into());
+            let (mut sorted_tabs, mut active_lbl, mut vis, mut nav_bar) = {
+                let reg = registry().lock().unwrap_or_else(|p| p.into_inner());
+                let mut v: Vec<(String, String, String)> = reg
+                    .tabs
+                    .values()
+                    .map(|t| (t.tab_id.clone(), t.label.clone(), t.last_url.clone()))
+                    .collect();
+                v.sort_by(|a, b| a.0.cmp(&b.0));
+                (v, reg.active_label.clone(), reg.visible, reg.nav_bar)
+            };
+            if active_lbl.is_empty() {
+                if let Some((_, first_lbl, _)) = sorted_tabs.first() {
+                    active_lbl = first_lbl.clone();
+                }
+            }
+            match action.as_str() {
+                "back" => {
+                    if let Some(wv) = app.get_webview(&active_lbl) {
+                        let _ = wv.eval("window.history.back();");
+                        std::thread::sleep(Duration::from_millis(140));
+                    }
+                }
+                "forward" => {
+                    if let Some(wv) = app.get_webview(&active_lbl) {
+                        let _ = wv.eval("window.history.forward();");
+                        std::thread::sleep(Duration::from_millis(140));
+                    }
+                }
+                "reload" => {
+                    if let Some(wv) = app.get_webview(&active_lbl) {
+                        let _ = wv.eval("window.location.reload();");
+                    }
+                }
+                "home" => {
+                    let home_target = sorted_tabs
+                        .iter()
+                        .find(|(_, lbl, _)| lbl == &active_lbl)
+                        .map(|(_, _, u)| u.clone())
+                        .unwrap_or_default();
+                    if let (Some(wv), Ok(parsed)) = (app.get_webview(&active_lbl), Url::parse(&home_target)) {
+                        let _ = wv.navigate(parsed);
+                    }
+                }
+                "go" => {
+                    if let Some(raw_u) = str_opt(&req.body, "url") {
+                        let normalized = if raw_u.starts_with("http://") || raw_u.starts_with("https://") {
+                            raw_u
+                        } else {
+                            format!("https://{raw_u}")
+                        };
+                        if let (Some(wv), Ok(parsed)) = (app.get_webview(&active_lbl), Url::parse(&normalized)) {
+                            let _ = wv.navigate(parsed);
+                            std::thread::sleep(Duration::from_millis(160));
+                        }
+                    }
+                }
+                "next-tab" => {
+                    if sorted_tabs.len() > 1 {
+                        let cur_idx = sorted_tabs
+                            .iter()
+                            .position(|(_, lbl, _)| lbl == &active_lbl)
+                            .unwrap_or(0);
+                        active_lbl = sorted_tabs[(cur_idx + 1) % sorted_tabs.len()].1.clone();
+                        layout_tabs_in_host(app, &active_lbl);
+                    }
+                }
+                "hide-nav" | "navbar-off" => {
+                    nav_bar = false;
+                    registry().lock().unwrap_or_else(|p| p.into_inner()).nav_bar = false;
+                    layout_tabs_in_host(app, &active_lbl);
+                }
+                "show-nav" | "navbar-on" => {
+                    nav_bar = true;
+                    registry().lock().unwrap_or_else(|p| p.into_inner()).nav_bar = true;
+                    layout_tabs_in_host(app, &active_lbl);
+                }
+                "hide-window" | "hide" => {
+                    vis = false;
+                    registry().lock().unwrap_or_else(|p| p.into_inner()).visible = false;
+                    if let Some(win) = app.get_window(HOST_WINDOW) {
+                        let _ = update_host_visibility(&win, false);
+                    }
+                    layout_tabs_in_host(app, &active_lbl);
+                }
+                _ => {}
+            }
+            let cur_pos = sorted_tabs
+                .iter()
+                .position(|(_, lbl, _)| lbl == &active_lbl)
+                .unwrap_or(0);
+            let active_tab_id = sorted_tabs
+                .get(cur_pos)
+                .map(|(tid, _, _)| tid.clone())
+                .unwrap_or_else(|| "main".into());
+            let live_url = app
+                .get_webview(&active_lbl)
+                .and_then(|wv| wv.url().ok().map(|u| u.to_string()))
+                .unwrap_or_default();
+            sorted_tabs.clear();
+            Ok(json!({
+                "ok": true,
+                "action": action,
+                "visible": vis,
+                "navBar": nav_bar,
+                "activeTab": active_tab_id,
+                "tabIndex": cur_pos + 1,
+                "tabCount": registry().lock().unwrap_or_else(|p| p.into_inner()).tabs.len().max(1),
+                "url": live_url,
             }))
         }
 
@@ -1157,11 +1629,18 @@ fn handle_route(app: &AppHandle, req: &HttpReq) -> Result<Value, String> {
                 SiteRiskTier::NeutralUnknown => "neutral-isolated",
             };
 
-            let (cur_vis, cur_w, cur_h) = {
+            let (cur_vis, cur_nav, cur_w, cur_h) = {
                 let reg = registry().lock().unwrap_or_else(|p| p.into_inner());
-                (reg.visible, reg.width, reg.height)
+                (reg.visible, reg.nav_bar, reg.width, reg.height)
             };
             let visible = req.body.get("visible").and_then(Value::as_bool).unwrap_or(cur_vis);
+            if let Some(nb) = req.body.get("navBar").and_then(Value::as_bool) {
+                registry().lock().unwrap_or_else(|p| p.into_inner()).nav_bar = nb;
+            } else if !cur_vis && visible {
+                registry().lock().unwrap_or_else(|p| p.into_inner()).nav_bar = true;
+            } else {
+                registry().lock().unwrap_or_else(|p| p.into_inner()).nav_bar = cur_nav;
+            }
             let width = req.body.get("width").and_then(Value::as_u64).map(|n| n as u32).unwrap_or(cur_w);
             let height = req.body.get("height").and_then(Value::as_u64).map(|n| n as u32).unwrap_or(cur_h);
 
@@ -1212,7 +1691,8 @@ fn handle_route(app: &AppHandle, req: &HttpReq) -> Result<Value, String> {
 
                 let tab_for_load = tab_id.clone();
                 let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
-                    .data_directory(data_dir);
+                    .data_directory(data_dir)
+                    .additional_browser_args("--autoplay-policy=no-user-gesture-required");
 
                 if !stealth_passive {
                     builder = builder.initialization_script(PRELOAD_JS);
@@ -1690,6 +2170,157 @@ fn handle_route(app: &AppHandle, req: &HttpReq) -> Result<Value, String> {
             Ok(json!({ "ok": true, "result": res }))
         }
 
+        ("POST", "/a11y-snapshot") => {
+            let ns = ns_from_body(&req.body);
+            let tab = str_opt(&req.body, "tabId").unwrap_or_else(|| "main".into());
+            let (_, wv) = resolve_webview_for_tab(app, &ns, &tab)?;
+            let code = format!("return window.__PMS_HARNESS__.snapshotInteractive({});", req.body);
+            let snap = eval_async_in_tab(&wv, &code, 10_000)?;
+            Ok(json!({ "ok": true, "_trust": "untrusted_web_dom", "snapshot": snap }))
+        }
+
+        ("POST", "/spa-nav") => {
+            let ns = ns_from_body(&req.body);
+            let tab = str_opt(&req.body, "tabId").unwrap_or_else(|| "main".into());
+            let timeout_ms = req.body.get("timeoutMs").and_then(Value::as_u64).unwrap_or(8000);
+            let (_, wv) = resolve_webview_for_tab(app, &ns, &tab)?;
+            let code = format!("return await window.__PMS_HARNESS__.spaNavigate({});", req.body);
+            let res = eval_async_in_tab(&wv, &code, timeout_ms + 4000)?;
+            Ok(json!({ "ok": true, "navigation": res }))
+        }
+
+        ("POST", "/media-state") => {
+            let ns = ns_from_body(&req.body);
+            let tab = str_opt(&req.body, "tabId").unwrap_or_else(|| "main".into());
+            let (_, wv) = resolve_webview_for_tab(app, &ns, &tab)?;
+            let code = "return window.__PMS_HARNESS__.readMediaState();";
+            let res = eval_async_in_tab(&wv, code, 6000)?;
+            Ok(json!({ "ok": true, "media": res }))
+        }
+
+        ("POST", "/cdp") => {
+            let ns = ns_from_body(&req.body);
+            let tab = str_opt(&req.body, "tabId").unwrap_or_else(|| "main".into());
+            let method = str_opt(&req.body, "method").ok_or("Missing `method` for /cdp")?;
+            let params = req.body.get("params").cloned().unwrap_or_else(|| json!({}));
+            let (_, wv) = resolve_webview_for_tab(app, &ns, &tab)?;
+            let res = call_cdp_safe(&wv, &method, &params, Duration::from_secs(12))?;
+            Ok(json!({ "ok": true, "method": method, "result": res }))
+        }
+
+        ("POST", "/act") => {
+            let ns = ns_from_body(&req.body);
+            let tab = str_opt(&req.body, "tabId").unwrap_or_else(|| "main".into());
+            let action = str_opt(&req.body, "action")
+                .unwrap_or_else(|| "click".into())
+                .to_ascii_lowercase();
+            let settle_ms = req
+                .body
+                .get("settleMs")
+                .and_then(Value::as_u64)
+                .unwrap_or(120)
+                .clamp(0, 5000);
+            let (_, wv) = resolve_webview_for_tab(app, &ns, &tab)?;
+
+            if action == "key" && str_opt(&req.body, "target").is_none() {
+                let k = str_opt(&req.body, "key").unwrap_or_else(|| "Enter".into());
+                dispatch_cdp_key(&wv, &k)?;
+                if settle_ms > 0 {
+                    std::thread::sleep(Duration::from_millis(settle_ms));
+                }
+                return Ok(json!({ "ok": true, "action": "key", "key": k, "isTrusted": true }));
+            }
+
+            let explicit_xy = match (
+                req.body.get("x").and_then(Value::as_i64),
+                req.body.get("y").and_then(Value::as_i64),
+            ) {
+                (Some(x), Some(y)) if str_opt(&req.body, "target").is_none() => Some((x, y)),
+                _ => None,
+            };
+
+            let resolved = if let Some((x, y)) = explicit_xy {
+                json!({ "ok": true, "x": x, "y": y })
+            } else {
+                let mut resolve_spec = req.body.clone();
+                if action == "type" {
+                    resolve_spec["focus"] = json!(true);
+                    if req.body.get("clear").and_then(Value::as_bool) == Some(true) {
+                        resolve_spec["clearValue"] = json!(true);
+                    }
+                }
+                let code = format!(
+                    "return await window.__PMS_HARNESS__.resolveActionTarget({});",
+                    resolve_spec
+                );
+                let r = eval_async_in_tab(&wv, &code, 8000)?;
+                if r.get("ok").and_then(Value::as_bool) != Some(true) {
+                    let msg = r
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Failed to resolve target element");
+                    return Err(msg.to_string());
+                }
+                r
+            };
+
+            let x = resolved.get("x").and_then(Value::as_i64).unwrap_or(10);
+            let y = resolved.get("y").and_then(Value::as_i64).unwrap_or(10);
+
+            match action.as_str() {
+                "click" => dispatch_cdp_click_at(&wv, x, y, 1)?,
+                "dblclick" | "doubleclick" => dispatch_cdp_click_at(&wv, x, y, 2)?,
+                "hover" | "move" => {
+                    let _ = call_cdp_safe(
+                        &wv,
+                        "Input.dispatchMouseEvent",
+                        &json!({ "type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0 }),
+                        Duration::from_secs(4),
+                    )?;
+                }
+                "wheel" | "scroll" => {
+                    let dx = req.body.get("deltaX").and_then(Value::as_i64).unwrap_or(0);
+                    let dy = req.body.get("deltaY").and_then(Value::as_i64).unwrap_or(360);
+                    let _ = call_cdp_safe(
+                        &wv,
+                        "Input.dispatchMouseEvent",
+                        &json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": dx, "deltaY": dy }),
+                        Duration::from_secs(4),
+                    )?;
+                }
+                "type" | "fill" => {
+                    dispatch_cdp_click_at(&wv, x, y, 1)?;
+                    if let Some(txt) = req.body.get("text").and_then(Value::as_str) {
+                        let _ = call_cdp_safe(
+                            &wv,
+                            "Input.insertText",
+                            &json!({ "text": txt }),
+                            Duration::from_secs(5),
+                        )?;
+                    }
+                    if req.body.get("submit").and_then(Value::as_bool) == Some(true) {
+                        dispatch_cdp_key(&wv, "Enter")?;
+                    }
+                }
+                "key" => {
+                    dispatch_cdp_click_at(&wv, x, y, 1)?;
+                    let k = str_opt(&req.body, "key").unwrap_or_else(|| "Enter".into());
+                    dispatch_cdp_key(&wv, &k)?;
+                }
+                other => return Err(format!("Unsupported `/act` action '{other}'")),
+            }
+
+            if settle_ms > 0 {
+                std::thread::sleep(Duration::from_millis(settle_ms));
+            }
+            Ok(json!({
+                "ok": true,
+                "action": action,
+                "isTrusted": true,
+                "target": resolved,
+            }))
+        }
+
         _ => Err(format!("Unknown WebHarness route: {} {}", req.method, req.path)),
     }
 }
@@ -1720,5 +2351,14 @@ mod tests {
         assert!(validate_gm_xhr_url("http://127.0.0.1:11434/api/generate", &[11434], &[45790]).is_ok());
         assert!(validate_gm_xhr_url("http://127.0.0.1:45790/ping", &[45790], &[45790]).is_err());
         assert!(validate_gm_xhr_url("file:///C:/Windows/win.ini", &[80], &[45790]).is_err());
+    }
+
+    #[test]
+    fn cdp_allowlist_permits_safe_input_and_blocks_network_cookie_tampering() {
+        assert!(is_allowed_cdp_method("Input.dispatchMouseEvent"));
+        assert!(is_allowed_cdp_method("Page.captureScreenshot"));
+        assert!(is_allowed_cdp_method("DOM.getDocument"));
+        assert!(!is_allowed_cdp_method("Network.getAllCookies"));
+        assert!(!is_allowed_cdp_method("Security.setIgnoreCertificateErrors"));
     }
 }
