@@ -1,0 +1,232 @@
+{
+  "version": "3.1.0",
+  "updatedAt": "2026-11-27",
+  "globalRules": {
+    "offscreenWebviewVisibility": "Child WebView2 instances inside an off-screen (-16000, -16000) host window MUST explicitly call .show() (ICoreWebView2Controller::IsVisible = TRUE); otherwise Chromium throttles requestAnimationFrame, timers, DataTransfer paste, and MutationObserver.",
+    "domQuotaScopeRule": "NEVER run rate-limit / quota regexes on full document.body.innerText. Always clone or filter out user/assistant chat turn containers first so conversation text mentioning 'usage limit' or 'rate limit' never triggers false-positive account lockouts; treat HTTP 200 internal usage APIs (< 100%) as authoritative over DOM heuristics.",
+    "imageAttachmentMimeRule": "Web AI ProseMirror/Quill composers accept synthetic ClipboardEvent('paste') carrying DataTransfer File objects in PNG/JPEG/WebP, but reject raw image/bmp payloads — transcode screenshots to image/png before pasting.",
+    "planLockRule": "NEVER click model/menu items carrying [data-cds-needs-page], [aria-disabled='true'], [data-disabled], lock icons, or 'Upgrade' text — doing so redirects the session to billing pages."
+  },
+  "sites": {
+    "chatgpt.com": {
+      "id": "chatgpt",
+      "probeUrl": "https://chatgpt.com/",
+      "composerSelector": "div.ProseMirror[contenteditable=\"true\"][role=\"textbox\"][data-composer-markdown], #prompt-textarea, div.ProseMirror[contenteditable=\"true\"][role=\"textbox\"], div.ProseMirror[contenteditable=\"true\"]",
+      "sendSelector": "form button[type=\"submit\"]:not([data-composer-voice-start]), #composer-submit-button, button[data-testid=\"send-button\"], button[type=\"submit\"][aria-label*=\"Gửi\" i], button[type=\"submit\"][aria-label*=\"Send\" i]",
+      "stopSelector": "button[data-testid=\"stop-button\"], button[aria-label*=\"Dừng\" i], button[aria-label*=\"Stop\" i]",
+      "fill": "contenteditable",
+      "modeGuard": {
+        "id": "chat-not-work",
+        "find": "div[role=\"group\"] button[aria-pressed], button[role=\"radio\"], button[role=\"tab\"]",
+        "withText": "Chat|Trò chuyện",
+        "satisfied": "aria-pressed=true|aria-checked=true|aria-selected=true",
+        "fix": "click"
+      },
+      "turnSelectors": {
+        "user": "[data-chatgpt-search-unit-key$=\":user\"], [data-content-search-unit-key$=\":user\"] || [data-message-author-role=\"user\"], [data-testid^=\"conversation-turn-\"] [data-message-author-role=\"user\"]",
+        "assistant": "[data-chatgpt-search-unit-key$=\":assistant\"], [data-content-search-unit-key$=\":assistant\"] || div[data-dil-response], [data-message-author-role=\"assistant\"]:not(:has(div[data-dil-response])) || article[data-testid^=\"conversation-turn-\"] [data-message-author-role=\"assistant\"]",
+        "exclude": [
+          "button:not([data-pms-opt]):not([data-pms-action]):not(:has(img, svg[data-pms-svg], [data-pms-opt], [data-pms-action]))",
+          "[role=\"button\"]:not([data-pms-opt]):not([data-pms-action]):not(:has(img, svg[data-pms-svg], [data-pms-opt], [data-pms-action]))",
+          "[aria-hidden=\"true\"]:not(:has(img, svg[data-pms-svg])):not([data-pms-keep-aria])"
+        ]
+      },
+      "quotaApi": {
+        "endpoint": "GET /backend-api/wham/usage",
+        "fallbackEndpoint": "GET /backend-api/accounts/check/v4-2023-04-27",
+        "requiredHeaders": {
+          "ChatGPT-Account-Id": "Required when active workspace is Team/Business/Enterprise (read from account session bootstrap)"
+        }
+      },
+      "virtualizedScroll": {
+        "enabled": true,
+        "scrollerSelector": ".thread-scroll-container",
+        "placeholderSelector": "[data-virtualized-turn], [data-talvt-turn-state]",
+        "apiPath": "/backend-api/conversation/<id>"
+      },
+      "traps": [
+        "#prompt-textarea and [data-message-author-role] return 0 nodes on 2026 TALVT/DIL threads",
+        "[class*=\"group/user-message\"] double-matches 2 nodes per user turn",
+        "Work vs Chat toggle on / looks identical — run modeGuard before fill",
+        "script#client-bootstrap is ~400k chars (exceeds naive 350k JSON scan cap)",
+        "TALVT unmounts offscreen turns; use web-harness sweep + scrollToStable(), never removeChild"
+      ]
+    },
+    "claude.ai": {
+      "id": "claude",
+      "probeUrl": "https://claude.ai/new",
+      "composerSelector": "div[data-testid=\"chat-input\"][contenteditable=\"true\"], div[data-cds=\"Editor\"][contenteditable=\"true\"], div[data-testid=\"chat-input\"], div.ProseMirror[contenteditable=\"true\"]",
+      "sendSelector": "button[data-testid=\"chat-input-send\"], button[aria-label=\"Send message\"], button[aria-label*=\"Gửi\" i], button[aria-label*=\"Send\" i]",
+      "stopSelector": "button[data-testid=\"stop-button\"], button[aria-label*=\"Stop\" i], button[aria-label*=\"Dừng\" i]",
+      "fill": "paste",
+      "modeGuard": {
+        "id": "chat-not-cowork",
+        "find": "[data-cds=\"SegmentedControl\"] [role=\"radio\"], [role=\"radiogroup\"][aria-label=\"Surface\"] [role=\"radio\"]",
+        "withText": "Chat|Đoạn chat",
+        "satisfied": "aria-checked=true",
+        "fix": "click"
+      },
+      "turnSelectors": {
+        "user": "div[data-cds=\"UserMessage\"] || [data-testid=\"user-message\"]",
+        "assistant": "div[data-cds=\"AssistantMessage\"] || [data-testid=\"assistant-message\"], div.font-claude-response, div.font-claude-message",
+        "exclude": [
+          "button:not([data-pms-opt]):not([data-pms-action]):not(:has(img, svg[data-pms-svg], [data-pms-opt], [data-pms-action]))",
+          "[role=\"button\"]:not([data-pms-opt]):not([data-pms-action]):not(:has(img, svg[data-pms-svg], [data-pms-opt], [data-pms-action]))",
+          "[aria-hidden=\"true\"]:not(:has(img, svg[data-pms-svg])):not([data-pms-keep-aria])",
+          "[data-cds=\"TurnStatus\"]",
+          "[data-cds=\"RelativeTime\"]",
+          "[data-cds=\"SegmentedControl\"]",
+          "[data-find-omitted]:not(:has([data-cds=\"ChartContainer\"], svg[role=\"img\"], svg[data-pms-svg], figure, img, table, [data-pms-opt]))",
+          "details",
+          "summary"
+        ]
+      },
+      "quotaApi": {
+        "endpoint": "GET /api/organizations/{orgId}/usage",
+        "requiredHeaders": {
+          "anthropic-client-platform": "web_claude_ai"
+        },
+        "windows": ["five_hour", "seven_day", "seven_day_sonnet", "seven_day_opus"]
+      },
+      "virtualizedScroll": {
+        "enabled": false,
+        "scrollerSelector": "auto"
+      },
+      "traps": [
+        "NEVER click items with [data-cds-needs-page] or Upgrade text — triggers billing page redirect",
+        "Clicking Cowork on Free account opens [role=\"dialog\"] modal without toggling radio",
+        "/new vs /chat/<id> model menu layout differs (always open More models submenu)",
+        "voice-mode-button overlaps send button coordinates when composer is empty",
+        "ProseMirror/Tiptap ignores plain execCommand; requires paste fill"
+      ]
+    },
+    "gemini.google.com": {
+      "id": "gemini",
+      "probeUrl": "https://gemini.google.com/app",
+      "composerSelector": "rich-textarea div.ql-editor[contenteditable=\"true\"], div.ql-editor[contenteditable=\"true\"][role=\"textbox\"], rich-textarea div[contenteditable=\"true\"], .ql-editor",
+      "sendSelector": "button[aria-label*=\"Gửi\" i], button[aria-label*=\"Send\" i], button.send-button, button:has(mat-icon[data-mat-icon-name=\"send\"])",
+      "stopSelector": "button[aria-label*=\"Ngừng\" i], button[aria-label*=\"Dừng\" i], button[aria-label*=\"Stop\" i], button:has(mat-icon[fonticon=\"stop\"])",
+      "fill": "contenteditable",
+      "modeGuard": {
+        "id": "chat-not-tasks",
+        "find": "gem-segmented-button button",
+        "withText": "Cuộc trò chuyện|Chat",
+        "satisfied": "aria-pressed=true",
+        "fix": "click"
+      },
+      "turnSelectors": {
+        "user": "user-query",
+        "assistant": "message-content || model-response message-content, .model-response-text",
+        "exclude": [
+          "button:not([data-pms-opt]):not([data-pms-action]):not(:has(img, svg[data-pms-svg], [data-pms-opt], [data-pms-action]))",
+          "[role=\"button\"]:not([data-pms-opt]):not([data-pms-action]):not(:has(img, svg[data-pms-svg], [data-pms-opt], [data-pms-action]))",
+          "[aria-hidden=\"true\"]:not(:has(img, svg[data-pms-svg])):not([data-pms-keep-aria])",
+          "thinking-overlay",
+          "h6.screen-reader-model-response-label"
+        ]
+      },
+      "virtualizedScroll": {
+        "enabled": false,
+        "scrollerSelector": "auto"
+      },
+      "traps": [
+        "/app can open on Tasks (Nhiệm vụ) instead of Chat (Cuộc trò chuyện)",
+        "Angular gem-menu teardown takes ~150ms and uses no .cdk-overlay-backdrop (close via pointerdown+click at 8,8)",
+        "Locked models carry aria-disabled=\"true\", disabled, or mat-icon[fonticon=\"lock\"]",
+        "Auto mode hides gem-menu-item[value=\"thinking_level\"] from menu",
+        "button.send-button is dead in 2026; real Send button mounts/enables only after input contains text"
+      ]
+    },
+    "grok.com": {
+      "id": "grok",
+      "probeUrl": "https://grok.com/",
+      "composerSelector": "div.tiptap.ProseMirror[contenteditable=\"true\"][role=\"textbox\"], div.tiptap.ProseMirror[contenteditable=\"true\"], div.ProseMirror[contenteditable=\"true\"]",
+      "sendSelector": "button[data-testid=\"chat-submit\"], button[data-composer-action=\"send\"], button[type=\"submit\"][aria-label=\"Submit\"], button[aria-label*=\"Send\" i], button[aria-label*=\"Gửi\" i]",
+      "stopSelector": "button[data-composer-action=\"stop\"], button[aria-label*=\"Stop\" i], button[aria-label*=\"Dừng\" i]",
+      "fill": "paste",
+      "modeGuard": null,
+      "turnSelectors": {
+        "user": "[data-testid=\"user-message\"] || [data-message-author=\"user\"]",
+        "assistant": "[data-testid=\"assistant-message\"] .response-content-markdown || [data-testid=\"assistant-message\"] div[data-markdown-row] || [data-testid=\"assistant-message\"] || div[data-markdown-row], .message-bubble .response-content-markdown, div[class*=\"response-content\"]",
+        "exclude": [
+          "button:not([data-pms-opt]):not([data-pms-action]):not(:has(img, svg[data-pms-svg], [data-pms-opt], [data-pms-action]))",
+          "[role=\"button\"]:not([data-pms-opt]):not([data-pms-action]):not(:has(img, svg[data-pms-svg], [data-pms-opt], [data-pms-action]))",
+          "[aria-hidden=\"true\"]:not(:has(img, svg[data-pms-svg])):not([data-pms-keep-aria])",
+          "details",
+          "summary"
+        ]
+      },
+      "quotaApi": {
+        "endpoint": "POST /rest/rate-limits",
+        "sampleBody": { "requestKind": "DEFAULT", "modelName": "grok-3" }
+      },
+      "virtualizedScroll": {
+        "enabled": false,
+        "scrollerSelector": "auto"
+      },
+      "traps": [
+        ".message-bubble matches both User turns and \"Thought for ...\" blocks; use .response-content-markdown",
+        "Model picker is button#model-select-trigger (includes Fast)",
+        "Hidden <textarea aria-hidden=\"true\"> sits alongside visible Tiptap ProseMirror",
+        "Requires paste fill for Tiptap ProseMirror"
+      ]
+    },
+    "google.com": {
+      "id": "google_ai",
+      "probeUrl": "https://www.google.com/search?udm=50&q=hello",
+      "composerSelector": "textarea.ITIRGe, div[data-xid=\"aim-zero-state-input-plate\"] textarea",
+      "sendSelector": "button.OEueve[type=\"submit\"], button[data-xid=\"input-plate-send-button\"], button[type=\"submit\"][aria-label*=\"Gửi\" i], button[type=\"submit\"][aria-label*=\"Send\" i]",
+      "stopSelector": "",
+      "fill": "react-textarea",
+      "modeGuard": null,
+      "turnSelectors": {
+        "user": "",
+        "assistant": "[data-subtree=\"aimc\"] || [data-container-id=\"main-col\"] [data-attrid=\"ai_overview\"], [jsname][data-md]",
+        "exclude": [
+          "button:not([data-pms-opt]):not([data-pms-action]):not(:has(img, svg[data-pms-svg], [data-pms-opt], [data-pms-action]))",
+          "[role=\"button\"]:not([data-pms-opt]):not([data-pms-action]):not(:has(img, svg[data-pms-svg], [data-pms-opt], [data-pms-action]))",
+          "[aria-hidden=\"true\"]:not(:has(img, svg[data-pms-svg])):not([data-pms-keep-aria])"
+        ]
+      },
+      "virtualizedScroll": {
+        "enabled": false,
+        "scrollerSelector": "auto"
+      },
+      "traps": [
+        "CRITICAL: '+' attach button (uMMzHc) and Mic button (uMMzHc vpw7Fc) also carry type=\"submit\" — NEVER fall back to bare button[type=\"submit\"]",
+        "Always accepts follow-up messages (sendBlockedWhile is empty)",
+        "AI Mode runs under /search?udm=50"
+      ]
+    },
+    "youtube.com": {
+      "id": "youtube",
+      "probeUrl": "https://www.youtube.com/",
+      "composerSelector": "#contenteditable-root[contenteditable=\"true\"], ytd-comment-simplebox-renderer #contenteditable-root",
+      "sendSelector": "#submit-button button, ytd-commentbox #submit-button button",
+      "stopSelector": "",
+      "fill": "contenteditable",
+      "modeGuard": null,
+      "turnSelectors": {
+        "user": "ytd-comment-view-model #author-text",
+        "assistant": "ytd-comment-view-model #content-text, yt-attributed-string#content-text",
+        "exclude": [
+          "button",
+          "[role=\"button\"]",
+          "#replies"
+        ]
+      },
+      "virtualizedScroll": {
+        "enabled": true,
+        "scrollerSelector": "window",
+        "lazyBelowFold": true,
+        "itemSelector": "ytd-comment-view-model, yt-sub-thread"
+      },
+      "traps": [
+        "Polymer/Lit reuses 30/30 ytd-comment-view-model nodes in-place on sort toggle — NEVER removeChild() YouTube nodes",
+        "Custom element <yt-attributed-string>.style is a plain JS object shadowing HTMLElement.prototype.style (check shadowedStyleProp)",
+        "Trusted Types CSP (require-trusted-types-for 'script') blocks raw innerHTML string assignment",
+        "Comments lazy-load below the fold (scroll y>=650 before auditing comment selectors)"
+      ]
+    }
+  }
+}

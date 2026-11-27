@@ -1,0 +1,12 @@
+{
+  "projectName": "Pitroytech-WebHarness",
+  "projectType": "sdk-cli-and-tauri-host",
+  "createdAt": "2026-11-27",
+  "git": {
+    "provider": "github",
+    "account": "pitroytech",
+    "repo": "pitroytech/Pitroytech-WebHarness",
+    "remoteUrl": "https://github.com/pitroytech/Pitroytech-WebHarness.git",
+    "defaultBranch": "main"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "name": "@pitroytech/web-harness",
+  "version": "3.1.0",
+  "description": "Multi-agent stealth WebView2 DOM X-Ray, virtualized scroll sweeper, SingleFile fixture exporter, and CSP-immune Tampermonkey userscript sandbox for AI coding agents & Tauri v2 apps.",
+  "type": "module",
+  "license": "MIT",
+  "author": "PitroyTech",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pitroytech/Pitroytech-WebHarness.git"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "main": "./web-harness/sdk.mjs",
+  "exports": {
+    ".": "./web-harness/sdk.mjs",
+    "./sdk": "./web-harness/sdk.mjs",
+    "./cli": "./web-harness/pms-harness.mjs",
+    "./preload": "./web-harness/harness_preload.js",
+    "./site-knowledge": "./web-harness/site-knowledge.json",
+    "./sensors/check-eval-callers": "./sensors/check-eval-callers.mjs"
+  },
+  "bin": {
+    "web-harness": "./web-harness/pms-harness.mjs",
+    "pms-harness": "./web-harness/pms-harness.mjs"
+  },
+  "files": [
+    "web-harness/",
+    "rust-host/",
+    "sensors/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/run-tests.mjs",
+    "sensor:eval": "node sensors/check-eval-callers.mjs",
+    "knowledge": "node web-harness/pms-harness.mjs knowledge"
+  },
+  "keywords": [
+    "webview2",
+    "tauri",
+    "userscript",
+    "tampermonkey",
+    "dom-inspector",
+    "ai-agent",
+    "multi-agent",
+    "reverse-engineering",
+    "virtualized-scroll"
+  ]
+}

@@ -1,0 +1,32 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+target/
+rust-host/target/
+rust-host/Cargo.lock
+
+# Secrets, tokens & credentials (cm-secret-shield)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*.json
+*service-account*.json
+web-harness.json
+
+# Scratch, runtime logs & browser profiles
+scratch/
+state/
+harness-isolated/
+harness-burners/
+*.log
+*.bak*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
