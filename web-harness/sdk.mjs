@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const SDK_VERSION = '3.2.0';
+export const SDK_VERSION = '3.2.1';
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
@@ -848,4 +848,183 @@ export class WebHarnessClient {
       }),
     );
   }
+
+  async sessionStatus(opts = {}) {
+    const ns = this._ns(opts);
+    const tabId = opts.tabId || 'main';
+    const tabsRes = await this.tabs({ ns });
+    const tabMeta =
+      (tabsRes?.tabs || []).find(
+        (t) => t.tabId === tabId || t.tabId === `${ns}__${tabId}` || String(t.tabId || '').endsWith(`__${tabId}`),
+      ) || null;
+    const probeJs = `(() => {
+      const rawCookie = String(document.cookie || '');
+      const pairs = rawCookie
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((kv) => {
+          const eq = kv.indexOf('=');
+          return eq > 0 ? kv.slice(0, eq).trim() : kv;
+        });
+      let lsKeys = [];
+      let ssKeys = [];
+      try { lsKeys = Object.keys(window.localStorage || {}); } catch (_) {}
+      try { ssKeys = Object.keys(window.sessionStorage || {}); } catch (_) {}
+      return {
+        url: location.href,
+        origin: location.origin,
+        title: document.title,
+        readyState: document.readyState,
+        visibleCookieCount: pairs.length,
+        visibleCookieNames: pairs.slice(0, 60),
+        localStorageCount: lsKeys.length,
+        localStorageKeys: lsKeys.slice(0, 60),
+        sessionStorageCount: ssKeys.length,
+      };
+    })()`;
+    const evalRes = await this.eval(probeJs, { ...opts, ns, tabId });
+    const profileMode = tabMeta?.profile || 'unknown';
+    const isEphemeralTabIsolated = profileMode === 'isolated';
+    return {
+      ok: true,
+      ns,
+      tabId: tabMeta?.tabId || tabId,
+      profile: profileMode,
+      persistentAcrossConversations: !isEphemeralTabIsolated,
+      persistenceHint: isEphemeralTabIsolated
+        ? 'WARNING: Exact `--profile isolated` scopes storage to <ns>__<tab>. Use `--profile <custom-name>`, `--profile burner:<name>`, or `--profile auto` so other conversations share saved cookies!'
+        : 'All cookies (including HttpOnly/Secure), localStorage, and IndexedDB are automatically persisted on disk inside this WebView2 profile.',
+      state: evalRes?.result || null,
+    };
+  }
+
+  async saveSessionBundle(outFile, opts = {}) {
+    if (!outFile) {
+      throw new Error('saveSessionBundle requires an output file path (e.g. "scratch/site-session.json").');
+    }
+    const ns = this._ns(opts);
+    const tabId = opts.tabId || 'main';
+    const status = await this.sessionStatus({ ...opts, ns, tabId });
+    const dumpJs = `(() => {
+      const cookies = String(document.cookie || '')
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((kv) => {
+          const eq = kv.indexOf('=');
+          return eq > 0
+            ? { name: kv.slice(0, eq).trim(), value: kv.slice(eq + 1) }
+            : { name: kv, value: '' };
+        });
+      const local = {};
+      const session = {};
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k !== null) local[k] = localStorage.getItem(k);
+        }
+      } catch (_) {}
+      try {
+        for (let i = 0; i < sessionStorage.length; i++) {
+          const k = sessionStorage.key(i);
+          if (k !== null) session[k] = sessionStorage.getItem(k);
+        }
+      } catch (_) {}
+      return {
+        url: location.href,
+        origin: location.origin,
+        title: document.title,
+        capturedAt: new Date().toISOString(),
+        cookies,
+        localStorage: local,
+        sessionStorage: session,
+      };
+    })()`;
+    const evalRes = await this.eval(dumpJs, { ...opts, ns, tabId });
+    const payload = {
+      schema: 'pitroytech.webharness.session.v1',
+      sdkVersion: SDK_VERSION,
+      profile: status.profile,
+      persistentAcrossConversations: status.persistentAcrossConversations,
+      note: 'HttpOnly cookies remain securely stored inside the native WebView2 `--profile` folder on disk; this bundle captures JS-accessible cookies + localStorage + sessionStorage.',
+      snapshot: evalRes?.result || {},
+    };
+    const abs = path.resolve(String(outFile));
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, JSON.stringify(payload, null, 2), 'utf8');
+    return {
+      ok: true,
+      savedTo: abs,
+      profile: status.profile,
+      persistentAcrossConversations: status.persistentAcrossConversations,
+      origin: payload.snapshot?.origin || '',
+      visibleCookiesSaved: payload.snapshot?.cookies?.length || 0,
+      localStorageKeysSaved: Object.keys(payload.snapshot?.localStorage || {}).length,
+      sessionStorageKeysSaved: Object.keys(payload.snapshot?.sessionStorage || {}).length,
+    };
+  }
+
+  async loadSessionBundle(inFile, opts = {}) {
+    if (!inFile) {
+      throw new Error('loadSessionBundle requires an input JSON file path.');
+    }
+    const abs = path.resolve(String(inFile));
+    const parsed = JSON.parse(fs.readFileSync(abs, 'utf8'));
+    const snap = parsed?.snapshot || parsed || {};
+    const hydrateJs = `((data) => {
+      let cookiesApplied = 0;
+      let localApplied = 0;
+      let sessionApplied = 0;
+      if (Array.isArray(data.cookies)) {
+        for (const c of data.cookies) {
+          if (c && c.name) {
+            document.cookie = c.name + '=' + (c.value ?? '') + '; path=/; max-age=31536000';
+            cookiesApplied++;
+          }
+        }
+      }
+      if (data.localStorage && typeof data.localStorage === 'object') {
+        try {
+          for (const [k, v] of Object.entries(data.localStorage)) {
+            localStorage.setItem(k, String(v ?? ''));
+            localApplied++;
+          }
+        } catch (_) {}
+      }
+      if (data.sessionStorage && typeof data.sessionStorage === 'object') {
+        try {
+          for (const [k, v] of Object.entries(data.sessionStorage)) {
+            sessionStorage.setItem(k, String(v ?? ''));
+            sessionApplied++;
+          }
+        } catch (_) {}
+      }
+      return { origin: location.origin, cookiesApplied, localApplied, sessionApplied };
+    })(${JSON.stringify({
+      cookies: snap.cookies || [],
+      localStorage: snap.localStorage || {},
+      sessionStorage: snap.sessionStorage || {},
+    })})`;
+    const ns = this._ns(opts);
+    const tabId = opts.tabId || 'main';
+    const evalRes = await this.eval(hydrateJs, { ...opts, ns, tabId });
+    if (opts.reload) {
+      await this.nav('reload', { ns, tabId });
+    }
+    return {
+      ok: true,
+      loadedFrom: abs,
+      reloaded: Boolean(opts.reload),
+      ...(evalRes?.result || {}),
+    };
+  }
+}
+
+export function createHarnessClient(opts = {}) {
+  const normalized = { ...opts };
+  if (normalized.namespace && !normalized.ns) {
+    normalized.ns = normalized.namespace;
+  }
+  return new WebHarnessClient(normalized);
 }

@@ -30,9 +30,9 @@ function walkAllFiles(dir, acc = []) {
 
 const tests = [
   {
-    name: 'SDK v3.2.0 version & Poka-Yoke eval(js, opts) guard',
+    name: 'SDK v3.2.1 version & Poka-Yoke eval(js, opts) guard',
     run: async () => {
-      assert.equal(SDK_VERSION, '3.2.0');
+      assert.equal(SDK_VERSION, '3.2.1');
       const client = new WebHarnessClient({ autoStart: false, ns: 'unit' });
       let caught = null;
       try {
@@ -78,7 +78,7 @@ const tests = [
     run: () => {
       const all = loadSiteKnowledge();
       assert.equal(all.ok, true);
-      assert.equal(all.version, '3.2.0');
+      assert.equal(all.version, '3.2.1');
       assert.ok(
         all.domains.includes('chatgpt.com') &&
           all.domains.includes('claude.ai') &&
@@ -105,7 +105,7 @@ const tests = [
         const rawBuf = fs.readFileSync(outFile);
         assert.notEqual(rawBuf[0], 0xef, 'Output file must not contain UTF-8 BOM');
         const saved = JSON.parse(rawBuf.toString('utf8'));
-        assert.equal(saved.version, '3.2.0');
+        assert.equal(saved.version, '3.2.1');
         assert.equal(saved['site.quotaApi.endpoint'], 'GET /api/organizations/{orgId}/usage');
       } finally {
         if (fs.existsSync(outFile)) fs.unlinkSync(outFile);
@@ -113,7 +113,7 @@ const tests = [
     },
   },
   {
-    name: 'harness_preload.js mounts cleanly in VM DOM stub with version 3.2.0 & @ref/SPA/Media APIs',
+    name: 'harness_preload.js mounts cleanly in VM DOM stub with version 3.2.1 & @ref/SPA/Media APIs',
     run: () => {
       const preloadCode = fs.readFileSync(path.join(ROOT, 'web-harness', 'harness_preload.js'), 'utf8');
       const win = {
@@ -173,7 +173,7 @@ const tests = [
         URL,
       });
       vm.runInContext(preloadCode, ctx);
-      assert.equal(ctx.window.__PMS_HARNESS__?.version, '3.2.0');
+      assert.equal(ctx.window.__PMS_HARNESS__?.version, '3.2.1');
       assert.equal(typeof ctx.window.__PMS_HARNESS__.captureBlueprint, 'function');
       assert.equal(typeof ctx.window.__PMS_HARNESS__.snapshotInteractive, 'function');
       assert.equal(typeof ctx.window.__PMS_HARNESS__.resolveActionTarget, 'function');
@@ -230,4 +230,4 @@ for (const t of tests) {
   passed++;
   console.log(`PASS: ${t.name}`);
 }
-console.log(`\nAll ${passed}/${tests.length} standalone WebHarness v3.2.0 checks passed.`);
+console.log(`\nAll ${passed}/${tests.length} standalone WebHarness v3.2.1 checks passed.`);

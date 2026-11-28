@@ -273,6 +273,32 @@ async function main() {
       emitJson(await client.mediaState(commonTabOpts), flags);
       break;
     }
+    case 'session':
+    case 'cookies': {
+      const sub = (args[0] || (typeof flags.action === 'string' ? flags.action : 'status')).toLowerCase();
+      const targetFile = args[1] || (typeof flags.file === 'string' ? flags.file : undefined);
+      if (sub === 'save' || sub === 'export') {
+        const outPath = targetFile || (typeof flags.out === 'string' ? flags.out : '');
+        if (!outPath) {
+          throw new Error('Usage: session save <file.json> [--tab <id>] [--ns <agent>]');
+        }
+        emitJson(await client.saveSessionBundle(outPath, commonTabOpts), {});
+      } else if (sub === 'load' || sub === 'import') {
+        if (!targetFile) {
+          throw new Error('Usage: session load <file.json> [--reload] [--tab <id>] [--ns <agent>]');
+        }
+        emitJson(
+          await client.loadSessionBundle(targetFile, {
+            ...commonTabOpts,
+            reload: Boolean(flags.reload),
+          }),
+          flags,
+        );
+      } else {
+        emitJson(await client.sessionStatus(commonTabOpts), flags);
+      }
+      break;
+    }
     case 'blueprint': {
       const res = await client.blueprint({
         ...commonTabOpts,
@@ -522,6 +548,7 @@ async function main() {
     cdp <Method.name> [--params '{"pierce":true}']     Safe WebView2 CDP call (DOM.getDocument pierce, AXTree, etc.)
     spa-nav <pathOrUrl> [--stale "<sel>"]              Anti-stale SPA pushState navigation (waits for fresh DOM rows)
     media                                              Inspect <audio>/<video>, Widevine EME & MediaSession state
+    session <status|save|load> [<file.json>] [--reload] Check persistent profile cookies/storage or save/load session JSON
     blueprint [--tab id]                               Full DOM X-Ray: scroll containers, data-* census, APIs
     sweep [--item "<sel>"] [--scroller auto]           Auto-scroll virtualized lists (TALVT / OverlayScrollbars) & dedupe
     query "<sel>" [--react] [--html] [--shadow]        Inspect elements, styles, shadowedStyleProp & React Fiber

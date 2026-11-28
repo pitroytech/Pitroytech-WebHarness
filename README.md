@@ -1,4 +1,4 @@
-# Pitroytech WebHarness SDK `v3.2.0`
+# Pitroytech WebHarness SDK `v3.2.1`
 
 > **Bộ công cụ giải phẫu DOM thực tế, cầu nối CDP phần cứng (`isTrusted=true`), cây tham chiếu `@e1..@eN` siêu tiết kiệm token, quét cuộn ảo hóa (`TALVT` / `OverlayScrollbars`), thanh Navigator Studio thu gọn và kiểm thử Tampermonkey Userscript miễn nhiễm CSP trên Microsoft Edge WebView2 (Tauri v2).**
 >

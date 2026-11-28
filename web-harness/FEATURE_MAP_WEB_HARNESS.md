@@ -37,5 +37,6 @@
 | :--- | :--- |
 | `loadSiteKnowledge()`, `resolveAutoWaitSelector()` (`sdk.mjs`) | Tra cứu offline `<2ms` kho tri thức `site-knowledge.json` v3.2 (bao gồm `open.spotify.com`) và tự động điền `waitSelector` khi bật `--auto-wait`. |
 | `a11ySnapshot()`, `act()`, `cdp()`, `screenshot()`, `spaNavigate()`, `mediaState()`, `nav()` | Bộ API & CLI v3.2 cho tương tác phần cứng `isTrusted=true`, chụp ảnh màn hình/Canvas qua CDP, điều hướng SPA và bật/tắt thanh Navigator (`--navbar true\|false`). |
+| `sessionStatus()`, `saveSessionBundle()`, `loadSessionBundle()`, `createHarnessClient()` | Kiểm tra chế độ lưu bền vững của `--profile`, đếm/xuất/nạp cookies JS + `localStorage` + `sessionStorage` (`session status\|save\|load`) phục vụ chia sẻ phiên xuyên cuộc trò chuyện. |
 | **Poka-Yoke `eval(arg1, arg2)` & `classifyJsWrapMode()`** (`sdk.mjs`) | Chặn lỗi ngược tham số `.eval(tabId, js)` và tự phân biệt biểu thức/async IIFE vs statement body (`--body`). |
 | `layoutDiff()`, `applyPick()`, `emitJson()` (`pms-harness.mjs`) | Đo chênh lệch hình học trước/sau khi tiêm Userscript, lọc JSON bằng `--pick` và ghi trực tiếp UTF-8 không BOM qua `--out`. |

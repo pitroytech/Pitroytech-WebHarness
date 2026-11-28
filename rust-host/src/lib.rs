@@ -22,7 +22,7 @@ use tauri::{
 pub const HOST_WINDOW: &str = "web-harness-host";
 pub const NAV_WEBVIEW_LABEL: &str = "wh-nav";
 pub const NAV_BAR_LOGICAL_HEIGHT: f64 = 40.0;
-pub const SDK_VERSION: &str = "3.2.0";
+pub const SDK_VERSION: &str = "3.2.1";
 const PRELOAD_JS: &str = include_str!("../../web-harness/harness_preload.js");
 
 /// Trusted AI Chat & Search sites where `profile: "auto"` may inherit a configured account slot
@@ -1690,9 +1690,19 @@ fn handle_route(app: &AppHandle, req: &HttpReq) -> Result<Value, String> {
                 let phys_h = ((height as f64) * scale).round() as u32;
 
                 let tab_for_load = tab_id.clone();
+                // WebView2 refuses to share a user data folder between environments created with
+                // different browser arguments. Only harness-owned profiles (`isolated*`, `burner:*`)
+                // get the autoplay flag; `shared`, `trusted-shared` and resolver slots may already be
+                // open in the host app with its own arguments.
+                let harness_owned_dir = resolved_profile_desc == "isolated"
+                    || resolved_profile_desc.starts_with("isolated:")
+                    || resolved_profile_desc.starts_with("burner:");
                 let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
-                    .data_directory(data_dir)
-                    .additional_browser_args("--autoplay-policy=no-user-gesture-required");
+                    .data_directory(data_dir);
+                if harness_owned_dir {
+                    builder = builder
+                        .additional_browser_args("--autoplay-policy=no-user-gesture-required");
+                }
 
                 if !stealth_passive {
                     builder = builder.initialization_script(PRELOAD_JS);

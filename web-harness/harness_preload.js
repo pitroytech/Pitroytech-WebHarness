@@ -10,7 +10,7 @@
  */
 (function () {
   'use strict';
-  if (window.__PMS_HARNESS__ && window.__PMS_HARNESS__.version === '3.1.0') return;
+  if (window.__PMS_HARNESS__ && window.__PMS_HARNESS__.version === '3.2.1') return;
 
   const MAX_NET_LOG = 180;
   const MAX_JSON_CACHE = 30;
@@ -131,6 +131,32 @@
     if (pageErrorLog.length > MAX_PAGE_ERRORS) pageErrorLog.shift();
     return entry;
   }
+
+  // ─── 0b. Detached media tracker ───
+  // Spotify (and other EME players) play through an <audio>/<video> created in JS and never
+  // appended to the document, so `querySelectorAll('audio, video')` cannot see it. Remember every
+  // element that calls play() (WeakRef, max 16) so readMediaState() can report it.
+  const playedMediaRefs = [];
+  try {
+    const mediaProto = window.HTMLMediaElement && HTMLMediaElement.prototype;
+    const origPlay = mediaProto && mediaProto.play;
+    if (typeof origPlay === 'function') {
+      mediaProto.play = maskAsNative(
+        function play() {
+          try {
+            const known = playedMediaRefs.some((r) => r.deref() === this);
+            if (!known && typeof WeakRef === 'function') {
+              playedMediaRefs.push(new WeakRef(this));
+              if (playedMediaRefs.length > 16) playedMediaRefs.shift();
+            }
+          } catch (_) {}
+          return origPlay.apply(this, arguments);
+        },
+        origPlay,
+        'play',
+      );
+    }
+  } catch (_) {}
 
   // ─── 1. Shadow DOM Hook (captures both `open` and `closed` ShadowRoots) ───
   try {
@@ -1674,7 +1700,7 @@
 
     return {
       exportedAt: new Date().toISOString(),
-      sdkVersion: '3.1.0',
+      sdkVersion: '3.2.1',
       url: location.href,
       title: document.title,
       viewport: { width: window.innerWidth, height: window.innerHeight },
@@ -2771,6 +2797,17 @@
     };
   }
 
+  function repairUnquotedAttrSelector(sel) {
+    return String(sel || '').replace(
+      /\[\s*([a-zA-Z0-9_:-]+)\s*([~|^$*]?=)\s*([^\]"'][^\]]*?)\s*\]/g,
+      (m, attr, op, val) => {
+        const clean = val.trim();
+        if (!clean) return m;
+        return `[${attr}${op}"${clean.replace(/"/g, '\\"')}"]`;
+      },
+    );
+  }
+
   async function resolveActionTarget(spec = {}) {
     const rawTarget = String(spec.target || spec.ref || spec.selector || '').trim();
     if (!rawTarget) {
@@ -2792,7 +2829,12 @@
       }
     } else {
       const textFilter = spec.matchText ? String(spec.matchText).toLowerCase().trim() : '';
-      const all = origDocQSA.call(document, rawTarget);
+      let all = [];
+      try {
+        all = origDocQSA.call(document, rawTarget);
+      } catch (_) {
+        all = origDocQSA.call(document, repairUnquotedAttrSelector(rawTarget));
+      }
       for (let i = 0; i < all.length; i++) {
         const cand = all[i];
         if (!checkVisibility(cand).visible) continue;
@@ -2953,11 +2995,17 @@
 
   function readMediaState() {
     const mediaEls = [];
-    const rawMedia = origDocQSA.call(document, 'audio, video');
+    const rawMedia = Array.from(origDocQSA.call(document, 'audio, video'));
+    const attachedCount = rawMedia.length;
+    for (const ref of playedMediaRefs) {
+      const el = ref.deref();
+      if (el && !rawMedia.includes(el)) rawMedia.push(el);
+    }
     for (let i = 0; i < rawMedia.length; i++) {
       const m = rawMedia[i];
       mediaEls.push({
         tag: m.tagName.toLowerCase(),
+        attached: i < attachedCount,
         paused: Boolean(m.paused),
         ended: Boolean(m.ended),
         muted: Boolean(m.muted),
@@ -2998,16 +3046,40 @@
       ),
       positionText: readTxt('[data-testid="playback-position"], #left-controls .time-info'),
       durationText: readTxt('[data-testid="playback-duration"]'),
+      playPauseLabel: '',
+      isPlayingHint: false,
     };
+    // A play/pause toggle labelled "Pause" means the player is playing (localized labels included).
+    const toggle = origDocQS.call(
+      document,
+      '[data-testid="control-button-playpause"], #play-pause-button, .ytp-play-button',
+    );
+    if (toggle) {
+      domPlayer.playPauseLabel = (
+        toggle.getAttribute('aria-label') ||
+        toggle.getAttribute('title') ||
+        ''
+      ).trim();
+      domPlayer.isPlayingHint = /pause|tạm dừng|暂停|暫停|一時停止|일시정지|pausa|anhalten/i.test(
+        domPlayer.playPauseLabel,
+      );
+    }
 
+    const anyElementPlaying = mediaEls.some((m) => !m.paused && !m.ended);
+    const sessionPlaying = Boolean(mediaSession && mediaSession.playbackState === 'playing');
     return {
       pageUrl: location.href,
       title: document.title,
       mediaElementCount: mediaEls.length,
-      anyElementPlaying: mediaEls.some((m) => !m.paused && !m.ended),
+      anyElementPlaying,
+      playing: anyElementPlaying || sessionPlaying || domPlayer.isPlayingHint,
       mediaElements: mediaEls,
       mediaSession,
       domPlayer,
+      note:
+        !anyElementPlaying && domPlayer.isPlayingHint
+          ? 'Player UI says playing but no visible media element is: audio lives in a detached element created before the harness attached. Trust `playing` / domPlayer.'
+          : undefined,
     };
   }
 
@@ -3016,7 +3088,7 @@
     enumerable: false,
     writable: false,
     value: {
-      version: '3.2.0',
+      version: '3.2.1',
       drainGmXhrQueue,
       progressGmXhr,
       resolveGmXhr,

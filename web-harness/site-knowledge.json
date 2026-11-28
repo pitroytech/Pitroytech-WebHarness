@@ -1,5 +1,5 @@
 {
-  "version": "3.2.0",
+  "version": "3.2.1",
   "updatedAt": "2026-11-27",
   "globalRules": {
     "offscreenWebviewVisibility": "Child WebView2 instances inside an off-screen (-16000, -16000) host window MUST explicitly call .show() (ICoreWebView2Controller::IsVisible = TRUE); otherwise Chromium throttles requestAnimationFrame, timers, DataTransfer paste, and MutationObserver.",
@@ -36,6 +36,8 @@
       "quotaApi": {
         "endpoint": "GET /backend-api/wham/usage",
         "fallbackEndpoint": "GET /backend-api/accounts/check/v4-2023-04-27",
+        "freeChatAlwaysOpen": true,
+        "note": "rate_limit tracks Plus/Thinking/Wham windows only (allowed/limit_reached). Standard Chat (Instant effort data-selected-reasoning-effort='none' / free auto lane) NEVER costs money and NEVER blocks sending messages even when secondary_window used_percent == 100.",
         "requiredHeaders": {
           "ChatGPT-Account-Id": "Required when active workspace is Team/Business/Enterprise (read from account session bootstrap)"
         }
@@ -51,7 +53,9 @@
         "[class*=\"group/user-message\"] double-matches 2 nodes per user turn",
         "Work vs Chat toggle on / looks identical — run modeGuard before fill",
         "script#client-bootstrap is ~400k chars (exceeds naive 350k JSON scan cap)",
-        "TALVT unmounts offscreen turns; use web-harness sweep + scrollToStable(), never removeChild"
+        "TALVT unmounts offscreen turns; use web-harness sweep + scrollToStable(), never removeChild",
+        "wham/usage secondary_window=100% with allowed=true & limit_reached=false means ~1% Thinking left and Free Instant Chat stays 100% unblocked",
+        "Radix model picker menu attaches per-model lock/limit state via aria-describedby pointing to sr-only legend spans ('Đã khóa' vs 'Đã đạt giới hạn sử dụng')"
       ]
     },
     "claude.ai": {
@@ -259,7 +263,10 @@
         "2026 `/search/<query>/tracks` tracklist-rows do NOT carry `a[data-testid=\"internal-track-link\"]` — each row exposes `button[aria-label^=\"Play \"]` directly (`internal-track-link` exists on `/playlist/<id>` and `/collection/tracks`)",
         "React SPA keeps old `[data-testid=\"tracklist-row\"]` mounted for 200-600ms after `history.pushState` — ALWAYS stamp existing rows with `data-wh-stale=\"1\"` (`spa-nav`) before navigating so you never click the previous playlist's row",
         "Outer `.main-view-container` has overflow:hidden; real virtualized scroll container is `[data-overlayscrollbars-viewport]`",
-        "Audio stream uses Widevine EME (`HTMLMediaElement.mediaKeys`) — control playback via DOM/CDP (`play/pause/seek/volume`), never attempt raw PCM extraction"
+        "Audio stream uses Widevine EME (`HTMLMediaElement.mediaKeys`) — control playback via DOM/CDP (`play/pause/seek/volume`), never attempt raw PCM extraction",
+        "Verified 2026-11-28 (WebView2 Edg/159, Free account): full tracks play through Widevine (`com.widevine.alpha`), position advanced 2:29 -> 2:40 after a trusted `act click` on `[data-testid=\"control-button-playpause\"]`; `Trộn bài`/shuffle is LOCKED on Free",
+        "The playing <audio> is created in JS and never appended to the DOM, so `querySelectorAll('audio')` misses it (the only DOM <video> is a muted 8s canvas loop). Read `media.playing` / `domPlayer.isPlayingHint` (play/pause toggle aria-label, localized e.g. `Tạm dừng`) instead of `anyElementPlaying`; `navigator.mediaSession.playbackState` stays `none`",
+        "Inside the AIO app, attach to the user's logged-in Music Player instance with `--tab aio:spotify` (read + act only; it is not a harness tab, so never `open`/`close` it). A separate harness tab would use a different, logged-out profile"
       ]
     }
   }

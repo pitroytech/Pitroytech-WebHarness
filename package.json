@@ -1,6 +1,6 @@
 {
   "name": "@pitroytech/web-harness",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "description": "Multi-agent stealth WebView2 DOM X-Ray, native CDP hardware-trusted input (isTrusted=true), @ref semantic snapshots, virtualized scroll sweeper, collapsible Studio Navigator, and CSP-immune Tampermonkey sandbox.",
   "type": "module",
   "license": "MIT",

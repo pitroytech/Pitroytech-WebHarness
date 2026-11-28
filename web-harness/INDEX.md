@@ -44,14 +44,17 @@ node web-harness/pms-harness.mjs open "https://open.spotify.com/" --ns w1 --tab 
 
 # 2. Chụp cây tương tác ngữ nghĩa @e1..@eN (~90% ít token hơn HTML) & thực thi thao tác phần cứng CDP (isTrusted=true)
 node web-harness/pms-harness.mjs a11y --ns w1 --tab sp --text
-node web-harness/pms-harness.mjs act click @e4 --ns w1 --tab sp
-node web-harness/pms-harness.mjs act type @e2 --text "wake me up when september ends" --submit --ns w1 --tab sp
+# PowerShell: LUÔN bọc nháy đơn '@eN' — @e4 trần bị hiểu là splatting và mất tham số ("Missing action target")
+node web-harness/pms-harness.mjs act click '@e4' --ns w1 --tab sp
+node web-harness/pms-harness.mjs act type '@e2' --text "wake me up when september ends" --submit --ns w1 --tab sp
 
 # 3. Điều hướng SPA chống DOM cũ, đọc trạng thái Media/EME, chụp ảnh Canvas/WebGL qua CDP & điều khiển Navigator
 node web-harness/pms-harness.mjs spa-nav "/search/green%20day/tracks" --ns w1 --tab sp
 node web-harness/pms-harness.mjs media --ns w1 --tab sp
 node web-harness/pms-harness.mjs screenshot "scratch/page.png" --ns w1 --tab sp
 node web-harness/pms-harness.mjs nav hide-nav --ns w1 --tab sp
+# 3b. (Chỉ trong app AIO) gắn vào trình Spotify đã đăng nhập của Music Player — đọc trạng thái, KHÔNG open/close
+node web-harness/pms-harness.mjs media --tab aio:spotify
 
 # 4. Giải phẫu DOM sâu, quét danh sách ảo hóa (TALVT / OverlayScrollbars), kiểm thử Userscript & dọn sạch
 node web-harness/pms-harness.mjs sweep --ns w1 --tab sp --item "[data-testid='tracklist-row']" --out scratch/tracks.json
@@ -62,7 +65,20 @@ node web-harness/pms-harness.mjs close --ns w1 --all
 
 ---
 
-## 4. Vòng Lặp Kinh Nghiệm Khép Kín (*Write-Only-On-Delta* tại `web-harness/reports/`)
+## 4. Tự Mở Web, Đăng Nhập & Lưu Cookies Xuyên Cuộc Trò Chuyện
+
+- **Cơ chế lưu tự động xuống đĩa (kể cả `HttpOnly` / `Secure` Cookies, `localStorage`, `IndexedDB`):**
+  - **Trang thường / SaaS (`--profile auto` hoặc `--profile <tên-hồ-sơ>`):** Tự lưu cố định tại `%LOCALAPPDATA%\Pitroytech AIO\browser\harness-isolated\<domain-hoặc-tên>`.
+  - **Trang Nhóm Đỏ / Tài khoản phụ (`--profile burner:<tên>`):** Lưu cố định tại `...\browser\harness-burners\<tên>`.
+  - **Tránh bẫy mất cookie giữa các cuộc trò chuyện:** Không dùng từ khóa trần `--profile isolated` khi muốn chia sẻ phiên (vì nó gắn theo `<ns>__<tab>`); luôn đặt tên hồ sơ tường minh (`--profile my-site` hoặc `--profile burner:shop1`).
+- **Quy trình chuẩn 3 bước:**
+  1. Mở trang (thêm `--visible true` nếu cần đăng nhập tay/QR lần đầu): `node web-harness/pms-harness.mjs open "https://site.com" --ns w1 --tab main --profile my-site --visible true`
+  2. Kiểm tra hoặc xuất thêm gói JS cookie + storage: `node web-harness/pms-harness.mjs session status --ns w1 --tab main` (hoặc `session save scratch/s.json`) → ẩn cửa sổ `nav hide-window --ns w1 --tab main`.
+  3. Đóng tab RAM khi xong (`close --ns w1 --all`) — mọi cuộc trò chuyện sau gọi lại đúng `--profile my-site` (chạy ngầm) sẽ có sẵn 100% cookies!
+
+---
+
+## 5. Vòng Lặp Kinh Nghiệm Khép Kín (*Write-Only-On-Delta* tại `web-harness/reports/`)
 
 1. **Đầu phiên:** Chạy `knowledge <domain>` và lướt nhanh `web-harness/reports/` để kế thừa bẫy cũ.
 2. **Trong phiên:** Luôn cô lập bằng `--ns <worker>` và đóng tab bằng `close --ns <worker> --all` khi xong.

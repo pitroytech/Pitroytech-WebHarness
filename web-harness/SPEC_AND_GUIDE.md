@@ -138,3 +138,51 @@ Khi xử lý dự án Userscript/Extension lớn (bundle hàng chục nghìn dò
 5. **Vòng lặp kinh nghiệm tự lọc (*Write-Only-On-Delta* tại `web-harness/reports/`)**:
    - Trước khi làm trên một trang phức tạp, kiểm tra nhanh tên các file trong `web-harness/reports/` xem đã có audit của domain đó chưa.
    - Khi kết thúc nhiệm vụ: **chỉ tạo file `YYYY-MM-DD_<worker>_<topic>_[PENDING].md` nếu bạn thực sự phát hiện điểm vướng mới của Harness, thay đổi DOM/Anti-Bot quan trọng chưa được ghi nhận, hoặc đề xuất tối ưu cụ thể**. Nếu Harness hoạt động trơn tru đúng thiết kế và không có tri thức mới, **không tạo file báo cáo thừa**.
+
+
+---
+
+## 5. Hướng Dẫn Tự Mở Web, Điều Hướng & Lưu Cookies Cho Worker Ở Mọi Cuộc Trò Chuyện
+
+WebHarness nhúng trực tiếp nhân **Microsoft Edge WebView2** trên Windows với thư mục dữ liệu riêng (`data_directory` tại `%LOCALAPPDATA%\Pitroytech AIO\browser\...`). Nhờ đó, **mọi Cookies (bao gồm cả `HttpOnly`, `Secure`, `SameSite`), `localStorage`, `IndexedDB` và ServiceWorker đều được Chromium tự động ghi bền vững xuống SQLite trên ổ cứng** ngay khi trang phản hồi.
+
+### 5.1. Bảng Chọn `--profile` Để Không Mất Cookies Giữa Các Cuộc Trò Chuyện
+
+| Tình huống | Tham số `--profile` khuyên dùng | Thư mục lưu trên đĩa | Chia sẻ giữa các cuộc trò chuyện khác? |
+| :--- | :--- | :--- | :--- |
+| Trang AI thuộc hệ sinh thái AIO (`chatgpt.com`, `claude.ai`, `gemini`, `grok`...) | `--profile auto` *(mặc định)* | Slot tài khoản AIO đang active | **Có (100% kế thừa ngay)** |
+| Trang web thường, SaaS, báo chí, y dược, âm nhạc (`github`, `spotify`, `pubmed`...) | `--profile auto` hoặc `--profile <tên-dự-án>` | `browser\harness-isolated\<domain-hoặc-tên>` | **Có (100% bền vững)** |
+| Sàn TMĐT / Mạng xã hội / Nhóm Đỏ (`shopee`, `taobao`, `facebook`...) với tài khoản phụ | `--profile burner:<tên-hồ-sơ>` | `browser\harness-burners\<tên-hồ-sơ>` | **Có (100% bền vững)** |
+| Phiên trắng dùng 1 lần, cố ý không chia sẻ cho worker khác | `--profile isolated` *(đúng chữ `isolated`)* | `browser\harness-isolated\<ns>__<tab>` | **Không** (cô lập theo `<ns>__<tab>`) |
+
+> **Bẫy quan trọng:** Nếu muốn Worker ở cuộc trò chuyện sau kế thừa cookies của Worker hiện tại, **tuyệt đối không truyền `--profile isolated` trần** — hãy đặt tên cụ thể như `--profile drug-portal` hoặc `--profile burner:shopee-sub`.
+
+### 5.2. Quy Trình 4 Bước Mở Trang → Lấy / Đăng Nhập Cookies → Lưu & Tái Sử Dụng Ngầm
+
+```powershell
+$WH = "<repo-root>\web-harness\pms-harness.mjs"   # đường dẫn tới bản clone của bạn
+
+# Bước 1: Mở trang web cần làm việc với tên hồ sơ cố định
+# - Nếu chỉ cần nhận guest/session cookies tự động: để mặc định ẩn (off-screen)
+# - Nếu cần người dùng đăng nhập lần đầu (2FA / QR / OAuth): thêm `--visible true`
+node $WH open "https://example.com/login" --ns worker-login --tab main --profile my-portal --visible true
+
+# Bước 2: Tự điều hướng tới trang đích (bằng a11y + act hoặc nav go) hoặc chờ đăng nhập xong,
+# sau đó kiểm tra trạng thái lưu trữ bền vững & xuất thêm bản sao JS session nếu cần:
+node $WH session status --ns worker-login --tab main
+node $WH session save "scratch/my-portal-session.json" --ns worker-login --tab main
+
+# Bước 3: Ẩn cửa sổ về chạy ngầm (nếu đang mở --visible true) hoặc đóng tab RAM khi hoàn tất
+# (Đóng tab KHÔNG xóa thư mục profile trên ổ cứng — toàn bộ HttpOnly cookies đã nằm an toàn trên đĩa!)
+node $WH nav hide-window --ns worker-login --tab main
+node $WH close --ns worker-login --all
+
+# Bước 4: Ở BẤT KỲ cuộc trò chuyện nào khác về sau, chỉ cần gọi lại đúng `--profile my-portal`:
+node $WH open "https://example.com/dashboard" --ns another-conv --tab main --profile my-portal --ensure --auto-wait
+```
+
+### 5.3. Quy Tắc Giảm Thiểu Phát Hiện Bot Trên Các Sàn Khắt Khe (`Shopee`, `Taobao`)
+
+1. **Dùng tài khoản phụ định danh (`--profile burner:<tên>`) + mở cửa sổ thật (`--visible true`):** Chạy ẩn off-screen đặt cửa sổ tại `screenX = -16000, screenY = -16000` và `document.hasFocus() === false` — đây là tín hiệu telemetry mà `baxia.js` (Taobao) và `af-ac-enc-dat` (Shopee) đọc ngay lập tức.
+2. **Bật `--stealth-passive` khi chỉ cần duyệt trang & chụp màn hình:** Cờ này ngăn tiêm `harness_preload.js` (`window.__PMS_HARNESS__` không xuất hiện trên `window`). Lưu ý không gọi các lệnh tự tiêm lại preload (`a11y`, `query`, `blueprint`, `sweep`) nếu đang cần giữ môi trường JS nguyên bản 100%.
+3. **Nhịp độ như người đọc thật & tôn trọng cổng xác minh:** Nghỉ `4–12s` giữa các lần mở sản phẩm, không quét hàng loạt tốc độ cao; khi sàn hiện thanh trượt xác minh (`x5sec` / CAPTCHA), dừng lại để người dùng kéo xác minh trực tiếp trên cửa sổ `--visible true`, cookie xác minh sẽ tự lưu vào hồ sơ `burner:<tên>` cho các lượt xem kế tiếp.
